@@ -1,0 +1,32 @@
+
+# Interface
+PySide6
+
+# Video processing
+opencv-python
+imageio-ffmpeg
+
+# AI and transcription
+torch
+torchvision
+faster-whisper
+numpy
+
+# OBS integration
+obsws-python
+
+# Database and configuration
+SQLAlchemy
+pydantic
+pydantic-settings
+
+# File monitoring
+watchdog
+
+# Utilities
+python-dotenv
+Pillow
+
+# Testing
+pytest
+pytest-cov
