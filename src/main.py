@@ -1,8 +1,10 @@
 
 import sys
 from pathlib import Path
+from src.application.recording_service import RecordingService
+from PySide6.QtGui import QIcon
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSize, QUrl
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -17,8 +19,11 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QVBoxLayout,
     QWidget,
+    QSlider,
 )
 
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
+from PySide6.QtMultimediaWidgets import QVideoWidget
 
 APP_NAME = "Jorzon Clips"
 
@@ -169,7 +174,8 @@ class JorzonClips(QMainWindow):
     def __init__(self):
         super().__init__()
 
-        self.recordings = []
+        self.recording_service = RecordingService()
+        self.recordings = self.recording_service.get_all_recordings()
 
         self.setWindowTitle(APP_NAME)
         self.resize(1250, 780)
@@ -247,10 +253,7 @@ class JorzonClips(QMainWindow):
             self.create_placeholder("Clips destacados",
                                     "Aquí aparecerán los momentos detectados por IA.")
         )
-        self.pages.addWidget(
-            self.create_placeholder("Editor",
-                                    "Aquí construiremos el editor de vídeo.")
-        )
+        self.pages.addWidget(self.create_editor_page())
         self.pages.addWidget(
             self.create_placeholder("Configuración",
                                     "Aquí configuraremos OBS, IA y exportación.")
@@ -262,6 +265,8 @@ class JorzonClips(QMainWindow):
         self.setCentralWidget(central)
 
         self.navigate(0)
+
+        self.refresh_recordings()
 
     def create_dashboard(self):
 
@@ -332,6 +337,11 @@ class JorzonClips(QMainWindow):
 
         self.recent_list = QListWidget()
         self.recent_list.setAlternatingRowColors(False)
+        self.recent_list.setIconSize(QSize(120, 68))
+        self.recent_list.setSpacing(5)
+        self.recent_list.itemDoubleClicked.connect(
+            self.play_selected_recording
+        )
 
         self.empty_label = QLabel(
             "Todavía no tienes grabaciones.\n"
@@ -397,6 +407,11 @@ class JorzonClips(QMainWindow):
         description.setObjectName("muted")
 
         self.library_list = QListWidget()
+        self.library_list.setIconSize(QSize(120, 68))
+        self.library_list.setSpacing(5)
+        self.library_list.itemDoubleClicked.connect(
+            self.play_selected_recording
+        )
 
         button = QPushButton("+ Importar grabación")
         button.setObjectName("primary")
@@ -409,6 +424,207 @@ class JorzonClips(QMainWindow):
         layout.addWidget(self.library_list, 1)
 
         return page
+
+    def create_editor_page(self):
+
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(30, 25, 30, 25)
+        layout.setSpacing(15)
+
+        title = QLabel("Reproductor de grabaciones")
+        title.setObjectName("page_title")
+
+        description = QLabel(
+            "Visualiza tus grabaciones antes de comenzar a editarlas."
+        )
+        description.setObjectName("muted")
+
+        self.player_video = QVideoWidget()
+        self.player_video.setMinimumSize(640, 360)
+        self.player_video.setStyleSheet(
+            "background-color: #000000; border-radius: 8px;"
+        )
+
+        # Configuración del reproductor
+        self.audio_output = QAudioOutput(self)
+        self.audio_output.setVolume(0.7)
+
+        self.media_player = QMediaPlayer(self)
+        self.media_player.setAudioOutput(self.audio_output)
+        self.media_player.setVideoOutput(self.player_video)
+
+        # Controles de reproducción
+        controls = QHBoxLayout()
+
+        self.play_button = QPushButton("▶ Reproducir")
+        self.play_button.setObjectName("primary")
+        self.play_button.clicked.connect(self.toggle_playback)
+
+        self.position_slider = QSlider(Qt.Orientation.Horizontal)
+        self.position_slider.setRange(0, 0)
+        self.position_slider.sliderMoved.connect(
+            self.media_player.setPosition
+        )
+
+        self.time_label = QLabel("00:00 / 00:00")
+        self.time_label.setObjectName("muted")
+
+        controls.addWidget(self.play_button)
+        controls.addWidget(self.position_slider, 1)
+        controls.addWidget(self.time_label)
+
+        # Control de volumen
+        volume_layout = QHBoxLayout()
+
+        volume_label = QLabel("Volumen")
+        volume_label.setObjectName("muted")
+
+        self.volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self.volume_slider.setRange(0, 100)
+        self.volume_slider.setValue(70)
+        self.volume_slider.setMaximumWidth(150)
+        self.volume_slider.valueChanged.connect(
+            lambda value: self.audio_output.setVolume(value / 100)
+        )
+
+        volume_layout.addStretch()
+        volume_layout.addWidget(volume_label)
+        volume_layout.addWidget(self.volume_slider)
+
+        # Información de la grabación
+        self.player_recording_label = QLabel(
+            "Ninguna grabación seleccionada"
+        )
+        self.player_recording_label.setObjectName("muted")
+
+        layout.addWidget(title)
+        layout.addWidget(description)
+        layout.addWidget(self.player_video, 1)
+        layout.addLayout(controls)
+        layout.addLayout(volume_layout)
+        layout.addWidget(self.player_recording_label)
+
+        # Eventos del reproductor
+        self.media_player.positionChanged.connect(
+            self.update_player_position
+        )
+        self.media_player.durationChanged.connect(
+            self.update_player_duration
+        )
+        self.media_player.playbackStateChanged.connect(
+            self.update_play_button
+        )
+        self.media_player.errorOccurred.connect(
+            self.handle_player_error
+        )
+
+        return page
+    
+    def play_selected_recording(self, item):
+
+        recording_path = item.data(Qt.ItemDataRole.UserRole)
+
+        if not recording_path:
+            return
+
+        recording = next(
+            (
+                rec for rec in self.recordings
+                if rec.path == recording_path
+            ),
+            None
+        )
+
+        if recording is None:
+            return
+
+        self.pages.setCurrentIndex(3)
+        self.load_recording(recording)
+
+    def load_recording(self, recording):
+
+        self.media_player.stop()
+
+        self.media_player.setSource(
+            QUrl.fromLocalFile(recording.path)
+        )
+
+        self.player_recording_label.setText(
+            f"Reproduciendo: {recording.name}"
+        )
+
+        self.media_player.play()
+
+    def toggle_playback(self):
+
+        if self.media_player.source().isEmpty():
+            QMessageBox.information(
+                self,
+                "Reproductor",
+                "Primero selecciona una grabación."
+            )
+            return
+
+        if (
+            self.media_player.playbackState()
+            == QMediaPlayer.PlaybackState.PlayingState
+        ):
+            self.media_player.pause()
+        else:
+            if (
+                self.media_player.duration() > 0
+                and self.media_player.position()
+                >= self.media_player.duration()
+            ):
+                self.media_player.setPosition(0)
+
+            self.media_player.play()
+
+    def update_player_position(self, position):
+
+        if not self.position_slider.isSliderDown():
+            self.position_slider.setValue(position)
+
+        self.update_time_label()
+
+    def update_player_duration(self, duration):
+
+        self.position_slider.setRange(0, duration)
+        self.update_time_label()
+
+    def update_time_label(self):
+
+        current = self.media_player.position() // 1000
+        total = self.media_player.duration() // 1000
+
+        current_time = (
+            f"{current // 60:02}:{current % 60:02}"
+        )
+
+        total_time = (
+            f"{total // 60:02}:{total % 60:02}"
+        )
+
+        self.time_label.setText(
+            f"{current_time} / {total_time}"
+        )
+
+    def update_play_button(self, state):
+
+        if state == QMediaPlayer.PlaybackState.PlayingState:
+            self.play_button.setText("⏸ Pausar")
+        else:
+            self.play_button.setText("▶ Reproducir")
+
+    def handle_player_error(self, error, error_string):
+
+        if error != QMediaPlayer.Error.NoError:
+            QMessageBox.warning(
+                self,
+                "Error de reproducción",
+                f"No se pudo reproducir el vídeo:\n{error_string}"
+            )
 
     def create_placeholder(self, title_text, description_text):
 
@@ -436,6 +652,7 @@ class JorzonClips(QMainWindow):
         for i, button in enumerate(self.nav_buttons):
             button.setChecked(i == index)
 
+    
     def import_recording(self):
 
         files, _ = QFileDialog.getOpenFileNames(
@@ -448,30 +665,99 @@ class JorzonClips(QMainWindow):
         if not files:
             return
 
+        imported = 0
+        errors = []
+
         for file_path in files:
+            try:
+                recording = self.recording_service.import_recording(
+                    file_path
+                )
 
-            path = Path(file_path)
+                self.recordings.insert(0, recording)
+                imported += 1
 
-            if any(item["path"] == str(path) for item in self.recordings):
-                continue
+            except Exception as error:
+                errors.append(
+                    f"{Path(file_path).name}: {error}"
+                )
 
-            recording = {
-                "name": path.name,
-                "path": str(path),
-            }
+        self.refresh_recordings()
 
-            self.recordings.append(recording)
-
-            self.recent_list.addItem(
-                QListWidgetItem(f"▶  {path.name}")
+        if errors:
+            QMessageBox.warning(
+                self,
+                "Importación finalizada",
+                f"Se importaron {imported} grabaciones.\n\n"
+                + "\n".join(errors)
             )
 
-            self.library_list.addItem(
-                QListWidgetItem(f"▶  {path.name}\n{path}")
+        elif imported:
+            QMessageBox.information(
+                self,
+                "Importación completada",
+                f"Se importaron {imported} grabaciones correctamente."
+            )
+   
+    def refresh_recordings(self):
+
+        self.recent_list.clear()
+        self.library_list.clear()
+
+        for recording in self.recordings:
+
+            recent_item = QListWidgetItem(
+                f"▶  {recording.name}\n"
+                f"{recording.resolution} · "
+                f"{recording.duration_formatted}"
             )
 
-        self.empty_label.hide()
-        self.recent_list.show()
+            recent_item.setData(
+                Qt.ItemDataRole.UserRole,
+                recording.path
+            )
+
+            recent_item.setSizeHint(QSize(0, 100))
+
+            if (
+                recording.thumbnail_path
+                and Path(recording.thumbnail_path).is_file()
+            ):
+                recent_item.setIcon(
+                    QIcon(recording.thumbnail_path)
+                )
+
+            self.recent_list.addItem(recent_item)
+
+            library_item = QListWidgetItem(
+                f"▶  {recording.name}\n"
+                f"{recording.resolution} · "
+                f"{recording.fps:.2f} FPS · "
+                f"{recording.duration_formatted}\n"
+                f"{recording.path}"
+            )
+
+            library_item.setData(
+                Qt.ItemDataRole.UserRole,
+                recording.path
+            )
+
+            recent_item.setSizeHint(QSize(0, 100))
+
+            if (
+                recording.thumbnail_path
+                and Path(recording.thumbnail_path).is_file()
+            ):
+                library_item.setIcon(
+                    QIcon(recording.thumbnail_path)
+                )
+
+            self.library_list.addItem(library_item)
+
+        has_recordings = bool(self.recordings)
+
+        self.empty_label.setVisible(not has_recordings)
+        self.recent_list.setVisible(has_recordings)
 
         self.update_statistics()
 
