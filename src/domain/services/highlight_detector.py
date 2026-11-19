@@ -1,0 +1,272 @@
+
+"""Detección de momentos destacados a partir del volumen de OBS.
+
+OBS envía varias veces por segundo el nivel de cada fuente de audio.
+El detector aprende cuál es el volumen habitual de cada fuente y avisa
+cuando alguna sube claramente por encima durante un rato: gritos,
+risas, explosiones del juego… No necesita chat ni espectadores.
+
+Este módulo es Python puro (sin Qt ni OBS) para poder probarlo solo.
+"""
+
+import math
+import statistics
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Dict, Optional
+
+
+# (dB por encima del volumen habitual, nivel mínimo absoluto en dBFS)
+SENSITIVITY_PRESETS = {
+    "baja": (12.0, -14.0),
+    "media": (9.0, -18.0),
+    "alta": (6.0, -22.0),
+}
+
+SILENCE_DB = -60.0
+
+
+def multiplier_to_db(value):
+    """Convertir un nivel lineal de OBS (0..1) a dBFS."""
+    if value is None or value <= 0:
+        return SILENCE_DB
+    return max(SILENCE_DB, 20.0 * math.log10(value))
+
+
+@dataclass
+class DetectorConfig:
+    sensitivity: str = "media"
+    # Suavizado del nivel instantáneo.
+    window_seconds: float = 0.5
+    # Memoria para calcular el volumen habitual.
+    baseline_seconds: float = 90.0
+    # Tiempo mínimo de historial antes de poder disparar.
+    warmup_seconds: float = 10.0
+    # El pico debe mantenerse al menos este tiempo.
+    min_duration_seconds: float = 0.6
+    # Se considera terminado tras este tiempo por debajo del umbral.
+    release_seconds: float = 1.5
+    # Un momento nunca dura más que esto.
+    max_duration_seconds: float = 15.0
+    # Tiempo mínimo entre dos momentos.
+    cooldown_seconds: float = 25.0
+    # Las fuentes que no son micrófono necesitan este extra.
+    non_mic_extra_db: float = 3.0
+
+    @property
+    def thresholds(self):
+        return SENSITIVITY_PRESETS.get(
+            self.sensitivity, SENSITIVITY_PRESETS["media"]
+        )
+
+
+@dataclass
+class Highlight:
+    started_at: float
+    ended_at: float
+    input_name: str
+    # Cuántos dB por encima de lo habitual llegó a estar.
+    peak_excess_db: float
+    peak_level_db: float
+    is_mic: bool
+
+    @property
+    def score(self):
+        """Puntuación de audio de 0 a 100."""
+        return max(0.0, min(100.0, self.peak_excess_db * 5.0))
+
+
+@dataclass
+class _InputState:
+    is_mic: bool
+    samples: deque = field(default_factory=deque)       # (t, dB)
+    history: deque = field(default_factory=deque)       # (t, nivel suavizado)
+    first_seen: Optional[float] = None
+    last_history_at: float = -1e9
+    level: float = SILENCE_DB
+    baseline: Optional[float] = None
+
+
+class AudioHighlightDetector:
+
+    def __init__(self, config=None, mic_inputs=(), ignored_inputs=()):
+        self.config = config or DetectorConfig()
+        self.mic_inputs = set(mic_inputs)
+        self.ignored_inputs = {name.lower() for name in ignored_inputs}
+
+        self._inputs: Dict[str, _InputState] = {}
+
+        self._active = None            # datos del momento en curso
+        self._last_emitted_at = -1e9
+
+    # ------------------------------------------------------------------
+
+    def is_mic(self, name):
+        if name in self.mic_inputs:
+            return True
+        lowered = name.lower()
+        return "mic" in lowered or "micro" in lowered
+
+    def feed(self, now, levels_db):
+        """Añadir una lectura de niveles {fuente: dBFS}.
+
+        Devuelve un Highlight cuando termina un momento destacado.
+        """
+        best = None   # (exceso sobre el umbral, nombre, estado, exceso)
+
+        for name, level_db in levels_db.items():
+            if name.lower() in self.ignored_inputs:
+                continue
+
+            state = self._inputs.get(name)
+
+            if state is None:
+                state = _InputState(is_mic=self.is_mic(name))
+                state.first_seen = now
+                self._inputs[name] = state
+
+            self._update_input(state, now, level_db)
+
+            candidate = self._evaluate(state, now)
+
+            if candidate is not None and (
+                best is None or candidate[0] > best[0]
+            ):
+                best = (candidate[0], name, state, candidate[1])
+
+        return self._update_trigger(now, best)
+
+    def _update_input(self, state, now, level_db):
+        config = self.config
+
+        state.samples.append((now, float(level_db)))
+
+        while state.samples and state.samples[0][0] < now - config.window_seconds:
+            state.samples.popleft()
+
+        # Nivel suavizado: media en potencia de la ventana corta.
+        powers = [10 ** (db / 10) for _, db in state.samples]
+        state.level = 10 * math.log10(sum(powers) / len(powers))
+
+        # Guardar el nivel suavizado cada medio segundo como historial.
+        if now - state.last_history_at >= 0.5:
+            state.history.append((now, state.level))
+            state.last_history_at = now
+
+            while state.history and state.history[0][0] < now - config.baseline_seconds:
+                state.history.popleft()
+
+            # El volumen habitual se calcula solo con los momentos en
+            # que la fuente suena (no con el silencio).
+            active = [lvl for _, lvl in state.history if lvl > -50.0]
+
+            if len(active) >= 6:
+                state.baseline = statistics.median(active)
+            else:
+                state.baseline = None
+
+    def _evaluate(self, state, now):
+        """Devolver (margen, exceso) si la fuente supera los umbrales."""
+        config = self.config
+
+        if now - state.first_seen < config.warmup_seconds:
+            return None
+
+        above_db, absolute_db = config.thresholds
+
+        if not state.is_mic:
+            above_db += config.non_mic_extra_db
+
+        # Sin volumen habitual (fuente casi siempre en silencio):
+        # se usa un valor de referencia prudente.
+        baseline = state.baseline if state.baseline is not None else -45.0
+
+        # El nivel suavizado alarga los golpes cortos; exigir también
+        # que la lectura actual esté alta evita contar un clic o una tos.
+        current = state.samples[-1][1]
+        level = min(state.level, current)
+        excess = level - baseline
+
+        if excess >= above_db and level >= absolute_db:
+            return excess - above_db, excess
+
+        return None
+
+    def _update_trigger(self, now, best):
+        config = self.config
+        active = self._active
+
+        if active is None:
+            if best is None:
+                return None
+
+            if now - self._last_emitted_at < config.cooldown_seconds:
+                return None
+
+            _, name, state, excess = best
+            self._active = {
+                "started_at": now,
+                "last_above": now,
+                "name": name,
+                "is_mic": state.is_mic,
+                "peak_excess": excess,
+                "peak_level": state.level,
+            }
+            return None
+
+        if best is not None:
+            _, name, state, excess = best
+            active["last_above"] = now
+
+            if excess > active["peak_excess"]:
+                active["peak_excess"] = excess
+                active["peak_level"] = state.level
+                active["name"] = name
+                active["is_mic"] = state.is_mic
+
+        sustained = active["last_above"] - active["started_at"]
+        released = now - active["last_above"] >= config.release_seconds
+        too_long = now - active["started_at"] >= config.max_duration_seconds
+
+        if not (released or too_long):
+            return None
+
+        self._active = None
+
+        if sustained < config.min_duration_seconds:
+            # Un golpe corto (un clic, una tos): no cuenta.
+            return None
+
+        self._last_emitted_at = now
+
+        return Highlight(
+            started_at=active["started_at"],
+            ended_at=active["last_above"],
+            input_name=active["name"],
+            peak_excess_db=round(active["peak_excess"], 1),
+            peak_level_db=round(active["peak_level"], 1),
+            is_mic=active["is_mic"],
+        )
+
+    # ------------------------------------------------------------------
+
+    def snapshot(self):
+        """Estado actual de cada fuente, para mostrarlo en pantalla."""
+        above_db, absolute_db = self.config.thresholds
+        result = {}
+
+        for name, state in self._inputs.items():
+            extra = 0.0 if state.is_mic else self.config.non_mic_extra_db
+            baseline = state.baseline if state.baseline is not None else -45.0
+            result[name] = {
+                "level": round(state.level, 1),
+                "baseline": round(baseline, 1),
+                "threshold": round(max(baseline + above_db + extra, absolute_db), 1),
+                "is_mic": state.is_mic,
+            }
+
+        return result
+
+    def reset(self):
+        self._inputs.clear()
+        self._active = None

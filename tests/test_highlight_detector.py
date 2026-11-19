@@ -1,0 +1,120 @@
+from src.domain.services.highlight_detector import (
+    AudioHighlightDetector,
+    DetectorConfig,
+    multiplier_to_db,
+)
+
+STEP = 0.05  # OBS envía niveles unas 20 veces por segundo
+
+
+def run(detector, segments, start=0.0):
+    """segments: lista de (segundos, {fuente: dB}). Devuelve los momentos."""
+    now = start
+    found = []
+    for seconds, levels in segments:
+        end = now + seconds
+        while now < end:
+            highlight = detector.feed(now, levels)
+            if highlight:
+                found.append(highlight)
+            now += STEP
+    return found, now
+
+
+def talking(db=-28.0):
+    return {"Mic/Aux": db, "Audio del escritorio": -30.0}
+
+
+def test_conversion_db():
+    assert multiplier_to_db(1.0) == 0.0
+    assert round(multiplier_to_db(0.1)) == -20
+    assert multiplier_to_db(0) == -60.0
+
+
+def test_un_grito_genera_un_momento():
+    detector = AudioHighlightDetector()
+    found, _ = run(detector, [
+        (30, talking()),
+        (2.0, talking(-10.0)),   # grito de 2 s
+        (5, talking()),
+    ])
+    assert len(found) == 1
+    assert found[0].is_mic
+    assert found[0].peak_excess_db >= 15
+    assert 1.5 <= found[0].ended_at - found[0].started_at <= 2.5
+
+
+def test_hablar_normal_no_dispara():
+    detector = AudioHighlightDetector()
+    # Hablar con variaciones normales de volumen.
+    segments = [(3, talking(-28.0 + (i % 4) * 2)) for i in range(40)]
+    found, _ = run(detector, segments)
+    assert found == []
+
+
+def test_golpe_corto_no_cuenta():
+    detector = AudioHighlightDetector()
+    found, _ = run(detector, [
+        (30, talking()),
+        (0.2, talking(-5.0)),    # un golpe en la mesa
+        (5, talking()),
+    ])
+    assert found == []
+
+
+def test_antes_del_calentamiento_no_dispara():
+    detector = AudioHighlightDetector()
+    found, _ = run(detector, [(3, talking()), (2, talking(-8.0)), (3, talking())])
+    assert found == []
+
+
+def test_pausa_entre_momentos():
+    detector = AudioHighlightDetector(DetectorConfig(cooldown_seconds=25))
+    found, _ = run(detector, [
+        (30, talking()),
+        (2, talking(-10.0)),
+        (5, talking()),
+        (2, talking(-10.0)),     # demasiado pronto: se ignora
+        (30, talking()),
+        (2, talking(-10.0)),     # ya pasó la pausa
+        (5, talking()),
+    ])
+    assert len(found) == 2
+
+
+def test_juego_necesita_mas_margen():
+    config = DetectorConfig(sensitivity="media")
+    detector = AudioHighlightDetector(config)
+    levels = {"Mic/Aux": -40.0, "Audio del escritorio": -25.0}
+    loud_game = {"Mic/Aux": -40.0, "Audio del escritorio": -9.0}
+    found, _ = run(detector, [(30, levels), (2, loud_game), (5, levels)])
+    assert len(found) == 1
+    assert not found[0].is_mic
+    assert found[0].input_name == "Audio del escritorio"
+
+
+def test_fuentes_ignoradas():
+    detector = AudioHighlightDetector(ignored_inputs=["Alertas"])
+    base = {"Mic/Aux": -28.0, "Alertas": -40.0}
+    alert = {"Mic/Aux": -28.0, "Alertas": -3.0}
+    found, _ = run(detector, [(30, base), (3, alert), (5, base)])
+    assert found == []
+
+
+def test_sensibilidad_baja_ignora_subidas_moderadas():
+    moderate = [(30, talking()), (2, talking(-17.0)), (5, talking())]
+    alta, _ = run(AudioHighlightDetector(DetectorConfig(sensitivity="alta")), moderate)
+    baja, _ = run(AudioHighlightDetector(DetectorConfig(sensitivity="baja")), moderate)
+    assert len(alta) == 1
+    assert baja == []
+
+
+def test_microfono_casi_siempre_en_silencio():
+    # Si casi no hablas, un comentario normal no debe disparar,
+    # pero un grito sí.
+    detector = AudioHighlightDetector()
+    quiet = {"Mic/Aux": -60.0}
+    found, _ = run(detector, [(30, quiet), (2, {"Mic/Aux": -30.0}), (10, quiet)])
+    assert found == []
+    found, _ = run(detector, [(30, quiet), (2, {"Mic/Aux": -10.0}), (10, quiet)], start=100)
+    assert len(found) == 1

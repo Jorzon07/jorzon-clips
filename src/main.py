@@ -43,6 +43,20 @@ from src.application.timeline_thumbnail_worker import (
     TimelineThumbnailWorker
 )
 from src.application.obs_controller import ObsController
+from src.application.clip_analysis_worker import ClipAnalysisWorker
+from src.domain.models.auto_clip import (
+    AutoClip,
+    STATUS_ANALYZING,
+    STATUS_DISCARDED,
+    STATUS_ERROR,
+    STATUS_KEPT,
+    STATUS_PENDING,
+)
+from src.infrastructure.ai.transcriber import Transcriber
+from src.infrastructure.database.auto_clip_repository import (
+    AutoClipRepository
+)
+from src.presentation.pages.auto_clips_page import AutoClipsPage
 from src.domain.models.marker import Marker
 from src.infrastructure.config.settings_store import SettingsStore
 from src.infrastructure.database.marker_repository import MarkerRepository
@@ -162,6 +176,10 @@ QListWidget::item:selected {
     border-radius: 5px;
 }
 
+QCheckBox {
+    color: #F1F1F1;
+}
+
 QStatusBar {
     background-color: #191C23;
     color: #F1F1F1;
@@ -224,6 +242,16 @@ class JorzonClips(QMainWindow):
         self.obs_controller = ObsController(self)
         self.hotkeys = GlobalHotkeys(QApplication.instance(), self)
 
+        # Clips automáticos y su análisis con Whisper.
+        self.auto_clip_repository = AutoClipRepository()
+        self.auto_clips = []
+        self.analysis_worker = ClipAnalysisWorker(
+            lambda model, language: Transcriber(model, language), self
+        )
+        self.analysis_device = ""
+        # Recorte a aplicar cuando el vídeo termine de cargar.
+        self.pending_trim = None
+
         self.setWindowTitle(APP_NAME)
         self.resize(1250, 780)
         self.setMinimumSize(950, 650)
@@ -280,6 +308,7 @@ class JorzonClips(QMainWindow):
             ("Dashboard", 0),
             ("Grabaciones", 1),
             ("Clips destacados", 2),
+            ("Clips automáticos", 5),
             ("Editor", 3),
             ("Configuración", 4),
         ]
@@ -291,6 +320,7 @@ class JorzonClips(QMainWindow):
             button = QPushButton(name)
             button.setObjectName("nav")
             button.setCheckable(True)
+            button.setProperty("page_index", index)
             button.clicked.connect(
                 lambda checked=False, i=index: self.navigate(i)
             )
@@ -350,6 +380,9 @@ class JorzonClips(QMainWindow):
         self.pages.addWidget(self.create_editor_page())
         self.settings_page = SettingsPage(self.settings)
         self.pages.addWidget(self.settings_page)
+
+        self.auto_clips_page = AutoClipsPage()
+        self.pages.addWidget(self.auto_clips_page)
 
         root.addWidget(sidebar)
         root.addWidget(self.pages, 1)
@@ -1231,9 +1264,22 @@ class JorzonClips(QMainWindow):
             self.trim_start.setValue(0)
             self.trim_end.setValue(duration_seconds)
 
+            # Recorte propuesto por el análisis automático.
+            if self.pending_trim and duration_seconds > 0:
+                start, end = self.pending_trim
+                self.trim_start.setValue(max(0.0, min(start, duration_seconds)))
+                self.trim_end.setValue(max(0.0, min(end, duration_seconds)))
+
         finally:
             self.trim_start.blockSignals(False)
             self.trim_end.blockSignals(False)
+
+        if self.pending_trim and duration_seconds > 0:
+            self.pending_trim = None
+            self.sync_timeline_from_inputs()
+            self.media_player.setPosition(
+                int(self.trim_start.value() * 1000)
+            )
 
         self.update_time_label()
 
@@ -1431,8 +1477,8 @@ class JorzonClips(QMainWindow):
 
         self.pages.setCurrentIndex(index)
 
-        for i, button in enumerate(self.nav_buttons):
-            button.setChecked(i == index)
+        for button in self.nav_buttons:
+            button.setChecked(button.property("page_index") == index)
 
     
     def import_recording(self):
@@ -1741,6 +1787,7 @@ class JorzonClips(QMainWindow):
 
         self.hotkeys.shutdown()
         self.obs_controller.shutdown()
+        self.analysis_worker.stop()
 
         self.timeline_thumbnail_timer.stop()
 
@@ -1858,6 +1905,26 @@ class JorzonClips(QMainWindow):
         )
         controller.marker_captured.connect(self.on_obs_marker_captured)
         controller.error.connect(self.on_obs_error)
+        controller.highlight_detected.connect(self.on_highlight_detected)
+        controller.auto_replay_saved.connect(self.on_auto_replay_saved)
+
+        worker = self.analysis_worker
+        worker.started_clip.connect(self.on_analysis_started)
+        worker.finished_clip.connect(self.on_analysis_finished)
+        worker.failed_clip.connect(self.on_analysis_failed)
+        worker.start()
+
+        self.auto_clips_page.open_requested.connect(self.open_auto_clip)
+        self.auto_clips_page.discard_requested.connect(
+            self.set_auto_clip_discarded
+        )
+
+        controller.configure_auto(self.settings)
+        self.refresh_auto_clips()
+
+        # Retomar los análisis que quedaron a medias.
+        for clip in self.auto_clip_repository.get_unfinished():
+            self.enqueue_analysis(clip)
 
         self.settings_page.saved.connect(self.on_settings_saved)
         self.settings_page.connect_requested.connect(
@@ -1896,6 +1963,7 @@ class JorzonClips(QMainWindow):
             return
 
         self.settings = settings
+        self.obs_controller.configure_auto(settings)
         hotkey_problem = self.apply_hotkeys()
 
         if hotkey_problem:
@@ -1958,6 +2026,9 @@ class JorzonClips(QMainWindow):
             )
             self.show_obs_message(message)
         else:
+            self.auto_clips_page.set_live_status(
+                "● Detección automática: sin conexión con OBS", False
+            )
             self.obs_status_label.setText("● OBS: No conectado")
             self.obs_status_label.setStyleSheet(
                 "color: #E9A34F; font-size: 12px;"
@@ -1984,7 +2055,11 @@ class JorzonClips(QMainWindow):
         else:
             details.append("Replay Buffer detenido")
 
+        if status.get("auto_enabled"):
+            details.append("Clips automáticos activos")
+
         self.obs_detail_label.setText("\n".join(details))
+        self.update_live_detection(status)
 
         self.replay_button.setVisible(
             bool(status.get("replay_available"))
@@ -2169,6 +2244,275 @@ class JorzonClips(QMainWindow):
         self.sync_timeline_from_inputs()
 
         self.media_player.setPosition(int(start * 1000))
+
+    # ------------------------------------------------------------------
+    # Clips automáticos
+    # ------------------------------------------------------------------
+
+    def update_live_detection(self, status):
+        page = self.auto_clips_page
+
+        if not status.get("auto_enabled"):
+            page.set_live_status(
+                "● Detección automática desactivada (actívala en "
+                "Configuración)", False
+            )
+            return
+
+        if not status.get("replay_available"):
+            page.set_live_status(
+                "● Activa el Replay Buffer en OBS (Ajustes > Salida > "
+                "Búfer de repetición) para guardar clips automáticos.",
+                False
+            )
+            return
+
+        audio = status.get("audio") or {}
+
+        # Mostrar primero los micrófonos y después el resto.
+        parts = []
+        for name, info in sorted(
+            audio.items(), key=lambda item: not item[1]["is_mic"]
+        )[:3]:
+            parts.append(
+                f"{name}: {info['level']:.0f} dB "
+                f"(umbral {info['threshold']:.0f} dB)"
+            )
+
+        replay = (
+            "Replay Buffer activo" if status.get("replay_active")
+            else "Replay Buffer detenido"
+        )
+        levels = " · ".join(parts) if parts else "esperando audio…"
+
+        page.set_live_status(
+            f"● Escuchando: {levels} · {replay}",
+            bool(status.get("replay_active"))
+        )
+
+    def on_highlight_detected(self, info):
+        self.show_obs_message(
+            f"Momento detectado en {info['input_name']} "
+            f"(+{info['peak_excess_db']:.0f} dB). Guardando clip…"
+        )
+
+    def on_auto_replay_saved(self, path, info):
+        key = self._normalize_path(path)
+
+        if key in self.handled_obs_paths:
+            return
+
+        self.handled_obs_paths.add(key)
+
+        recording = self.import_obs_file(path)
+
+        if recording is None:
+            return
+
+        # Situar el momento dentro del archivo: el archivo termina
+        # cuando se pidió guardarlo.
+        seconds_before_save = info["requested_at"] - info["started_at"]
+        trigger_start = max(0.0, recording.duration - seconds_before_save)
+        trigger_end = max(
+            trigger_start,
+            recording.duration - (info["requested_at"] - info["ended_at"])
+        )
+
+        clip = self.auto_clip_repository.create(
+            AutoClip(
+                id=None,
+                recording_path=recording.path,
+                trigger_start=round(trigger_start, 2),
+                trigger_end=round(trigger_end, 2),
+                audio_score=round(info["audio_score"], 1),
+                input_name=info["input_name"],
+                is_mic=bool(info["is_mic"]),
+            )
+        )
+
+        self.show_obs_message(
+            f"Clip automático guardado: {recording.name}. Analizando…"
+        )
+
+        self.refresh_auto_clips()
+        self.enqueue_analysis(clip)
+
+    def enqueue_analysis(self, clip):
+        recording = next(
+            (rec for rec in self.recordings if rec.path == clip.recording_path),
+            None
+        )
+
+        if recording is None or not Path(clip.recording_path).is_file():
+            clip.status = STATUS_ERROR
+            clip.error = "No se encontró el archivo del clip."
+            self.auto_clip_repository.update(clip)
+            self.refresh_auto_clips()
+            return
+
+        settings = self.settings
+
+        self.analysis_worker.enqueue({
+            "clip_id": clip.id,
+            "path": clip.recording_path,
+            "duration": recording.duration,
+            "trigger_start": clip.trigger_start,
+            "trigger_end": clip.trigger_end,
+            "audio_score": clip.audio_score,
+            "is_mic": clip.is_mic,
+            "seconds_before": settings.auto_clip_seconds_before,
+            "seconds_after": settings.auto_clip_seconds_after,
+            "keep_score": settings.auto_clip_keep_score,
+            "model": settings.whisper_model,
+            "language": settings.whisper_language,
+        })
+
+        self.update_analysis_queue_label()
+
+    def on_analysis_started(self, clip_id):
+        clip = self.auto_clip_repository.get(clip_id)
+
+        if clip is None:
+            return
+
+        clip.status = STATUS_ANALYZING
+        self.auto_clip_repository.update(clip)
+        self.refresh_auto_clips()
+
+    def on_analysis_finished(self, clip_id, result):
+        clip = self.auto_clip_repository.get(clip_id)
+
+        if clip is None:
+            return
+
+        clip.status = STATUS_KEPT if result["keep"] else STATUS_DISCARDED
+        clip.score = result["score"]
+        clip.transcript = result["transcript"]
+        clip.reasons = ", ".join(result["reasons"])
+        clip.suggested_start = result["suggested_start"]
+        clip.suggested_end = result["suggested_end"]
+        clip.error = ""
+        self.auto_clip_repository.update(clip)
+
+        self.analysis_device = result.get("device") or self.analysis_device
+
+        verdict = "bueno" if result["keep"] else "descartado"
+        self.show_obs_message(
+            f"Clip analizado: {verdict} ({result['score']:.0f}/100)"
+        )
+
+        self.refresh_auto_clips()
+
+    def on_analysis_failed(self, clip_id, error):
+        clip = self.auto_clip_repository.get(clip_id)
+
+        if clip is None:
+            return
+
+        clip.status = STATUS_ERROR
+        clip.error = error
+        self.auto_clip_repository.update(clip)
+
+        self.show_obs_message(
+            f"No se pudo analizar un clip con Whisper: {error}", 10000
+        )
+        self.refresh_auto_clips()
+
+    def update_analysis_queue_label(self):
+        analyzing = sum(
+            1 for clip in self.auto_clips
+            if clip.status in (STATUS_PENDING, STATUS_ANALYZING)
+        )
+
+        if analyzing:
+            text = f"Analizando con Whisper: {analyzing} clip(s) en cola."
+        else:
+            text = "Todos los clips están analizados."
+
+        if self.analysis_device:
+            device = "GPU" if self.analysis_device == "cuda" else "CPU"
+            text += f" Whisper usa la {device}."
+
+        self.auto_clips_page.set_queue_status(text)
+
+    def refresh_auto_clips(self):
+        self.auto_clips = self.auto_clip_repository.get_all()
+
+        thumbnails = {
+            rec.path: rec.thumbnail_path for rec in self.recordings
+        }
+
+        self.auto_clips_page.set_clips(self.auto_clips, thumbnails)
+        self.update_analysis_queue_label()
+
+        analyzed = sum(
+            1 for clip in self.auto_clips
+            if clip.status in (STATUS_KEPT, STATUS_DISCARDED)
+        )
+        value_label = self.analysis_stat.findChild(QLabel, "card_value")
+        if value_label:
+            value_label.setText(str(analyzed))
+
+    def open_auto_clip(self, clip_id):
+        clip = self.auto_clip_repository.get(clip_id)
+
+        recording = next(
+            (rec for rec in self.recordings
+             if clip and rec.path == clip.recording_path),
+            None
+        )
+
+        if recording is None or not recording.file_exists:
+            QMessageBox.warning(
+                self, "Clip no disponible",
+                "No se encontró el archivo de este clip."
+            )
+            return
+
+        self.navigate(3)
+
+        already_loaded = (
+            self.current_recording is not None
+            and self.current_recording.path == recording.path
+            and self.media_player.duration() > 0
+        )
+
+        if clip.suggested_start is None:
+            if not already_loaded:
+                self.load_recording(recording)
+            return
+
+        if already_loaded:
+            self.trim_end.setValue(clip.suggested_end)
+            self.trim_start.setValue(clip.suggested_start)
+            self.sync_timeline_from_inputs()
+            self.media_player.setPosition(int(clip.suggested_start * 1000))
+            return
+
+        self.pending_trim = (clip.suggested_start, clip.suggested_end)
+        self.load_recording(recording)
+
+    def set_auto_clip_discarded(self, clip_id, discard):
+        clip = self.auto_clip_repository.get(clip_id)
+
+        if clip is None:
+            return
+
+        if discard:
+            clip.status = STATUS_DISCARDED
+        elif clip.score is not None:
+            clip.status = STATUS_KEPT
+        else:
+            # Recuperar un clip con error: volver a analizarlo.
+            clip.status = STATUS_PENDING
+            clip.error = ""
+            self.auto_clip_repository.update(clip)
+            self.enqueue_analysis(clip)
+            self.refresh_auto_clips()
+            return
+
+        self.auto_clip_repository.update(clip)
+        self.refresh_auto_clips()
 
 def main():
 

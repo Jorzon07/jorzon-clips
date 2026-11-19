@@ -1,0 +1,32 @@
+
+from dataclasses import dataclass
+from typing import Optional
+
+
+STATUS_PENDING = "pendiente"
+STATUS_ANALYZING = "analizando"
+STATUS_KEPT = "bueno"
+STATUS_DISCARDED = "descartado"
+STATUS_ERROR = "error"
+
+
+@dataclass
+class AutoClip:
+    """Clip que la app guardó sola al detectar un momento."""
+
+    id: Optional[int]
+    recording_path: str
+    # Segundos dentro del archivo donde se oyó el momento.
+    trigger_start: float
+    trigger_end: float
+    audio_score: float
+    input_name: str
+    is_mic: bool
+    status: str = STATUS_PENDING
+    score: Optional[float] = None
+    transcript: str = ""
+    reasons: str = ""
+    suggested_start: Optional[float] = None
+    suggested_end: Optional[float] = None
+    error: str = ""
+    created_at: Optional[str] = None

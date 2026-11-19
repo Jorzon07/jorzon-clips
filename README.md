@@ -31,7 +31,22 @@ python -m src.main
 2. **Replay Buffer:** en `Ajustes > Salida > Búfer de repetición`, actívalo y elige cuántos segundos guarda (por ejemplo 60). Después pulsa "Iniciar búfer de repetición" en OBS (o el botón "Iniciar Replay Buffer" de Jorzon Clips).
 3. **Jorzon Clips:** abre `Configuración`, escribe puerto y contraseña y pulsa `Conectar`. Con "Conectar automáticamente" activado, la app se reconecta sola cada vez que abras OBS.
 
-## Uso durante el directo
+## Clips automáticos (sin pulsar nada)
+
+Con OBS conectado, la app escucha el volumen de tus fuentes de audio (micrófono y audio del juego) y aprende tu volumen habitual. Cuando hay un momento fuerte (un grito, risas, una explosión), espera unos segundos y guarda el Replay Buffer ella sola. No necesita chat ni espectadores.
+
+Después, cada clip se transcribe con Whisper en tu PC y se puntúa de 0 a 100 según la fuerza del audio y lo que dijiste ("no puede ser", risas, exclamaciones…). Los que no llegan a la puntuación mínima se marcan como descartados (el archivo no se borra). Los buenos aparecen en **Clips automáticos** con un recorte propuesto que empieza al principio de la frase; ábrelo en el editor, ajústalo y exporta.
+
+Para que funcione:
+
+1. Activa el Replay Buffer en OBS con **60 segundos o más**. Si está detenido, la app lo inicia sola.
+2. En Configuración > Clips automáticos elige la sensibilidad. Empieza con "Media" y, si salen demasiados clips, pasa a "Baja".
+3. Si tienes alertas o música que suenan fuerte, escribe el nombre de esas fuentes en "Fuentes de audio a ignorar".
+4. La primera vez que se analice un clip se descargará el modelo de Whisper (small ≈ 460 MB). Con GPU NVIDIA va mucho más rápido; si no, usa la CPU.
+
+En la página Clips automáticos verás en directo el nivel de cada fuente y el umbral a partir del cual se guarda un clip, útil para ajustar la sensibilidad.
+
+## Uso manual durante el directo
 
 | Acción | Cómo | Qué pasa |
 | --- | --- | --- |
@@ -50,10 +65,12 @@ Los ajustes se guardan en `data/settings.json` (incluye la contraseña de OBS, p
 ```
 src/
   main.py                      Ventana principal
-  domain/models/               Grabación, clip, marcador, perfiles de exportación
+  domain/models/               Grabación, clip, clip automático, marcador, perfiles
+  domain/services/             Detector de momentos por audio y puntuación de clips
   application/                 Servicios y puente con OBS (obs_controller.py)
   infrastructure/
     obs/obs_gateway.py         Conexión obs-websocket
+    ai/transcriber.py          Whisper (faster-whisper)
     media/                     FFmpeg: exportar, miniaturas, duración
     database/                  SQLite (data/jorzon_clips.db)
     config/settings_store.py   Ajustes de la app
@@ -62,11 +79,14 @@ src/
     hotkeys/global_hotkeys.py  Atajos globales de Windows
     widgets/timeline_widget.py Línea de tiempo
 data/                          Base de datos, clips, miniaturas y caché (no se versiona)
+tests/                         Pruebas del detector y de la puntuación
 ```
+
+Para ejecutar las pruebas: `python -m pytest tests`
 
 ## Siguientes pasos
 
-1. Subtítulos automáticos con faster-whisper.
-2. Vertical inteligente: webcam arriba y juego abajo usando las posiciones de las fuentes de OBS.
-3. Detección automática de momentos (audio, chat, transcripción).
+1. Repaso de la grabación completa al terminar el directo.
+2. Exportación automática en 9:16 con subtítulos (ya tenemos la transcripción).
+3. Vertical inteligente: webcam arriba y juego abajo usando las posiciones de las fuentes de OBS.
 4. Publicación en YouTube Shorts y TikTok.

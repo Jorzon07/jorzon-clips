@@ -4,12 +4,14 @@ from dataclasses import replace
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -31,7 +33,24 @@ class SettingsPage(QWidget):
 
         self._settings = settings
 
-        layout = QVBoxLayout(self)
+        # La página es larga: todo va dentro de un área con scroll.
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        outer.addWidget(scroll)
+
+        content = QWidget()
+        content.setObjectName("settings_content")
+        content.setStyleSheet(
+            "QWidget#settings_content { background-color: #111318; }"
+        )
+        scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        scroll.setWidget(content)
+
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(30, 25, 30, 25)
         layout.setSpacing(15)
 
@@ -124,6 +143,67 @@ class SettingsPage(QWidget):
         )
         clips_form.addRow("", self.marker_after_input)
 
+        # --- Clips automáticos ------------------------------------------
+        auto_card, auto_form = self._card(
+            "Clips automáticos",
+            "La app escucha el volumen de tus fuentes de audio en OBS y "
+            "guarda el Replay Buffer cuando hay un momento fuerte. Luego "
+            "Whisper lo transcribe y descarta los flojos. La primera vez "
+            "se descarga el modelo de Whisper (small ≈ 460 MB). Pon el "
+            "Replay Buffer de OBS en 60 segundos o más."
+        )
+
+        self.auto_clip_check = QCheckBox(
+            "Detectar momentos y guardar clips automáticamente"
+        )
+
+        self.sensitivity_combo = QComboBox()
+        for label, value in (
+            ("Baja: solo gritos muy claros", "baja"),
+            ("Media (recomendada)", "media"),
+            ("Alta: más clips, más falsos positivos", "alta"),
+        ):
+            self.sensitivity_combo.addItem(label, value)
+
+        self.cooldown_input = QSpinBox()
+        self.cooldown_input.setRange(5, 600)
+        self.cooldown_input.setSuffix(" s entre clips")
+
+        self.auto_before_input = QSpinBox()
+        self.auto_before_input.setRange(3, 120)
+        self.auto_before_input.setSuffix(" s antes del momento")
+
+        self.auto_after_input = QSpinBox()
+        self.auto_after_input.setRange(0, 60)
+        self.auto_after_input.setSuffix(" s después")
+
+        self.keep_score_input = QSpinBox()
+        self.keep_score_input.setRange(0, 100)
+        self.keep_score_input.setSuffix(" / 100")
+
+        self.whisper_model_combo = QComboBox()
+        for label, value in (
+            ("tiny: muy rápido, menos preciso", "tiny"),
+            ("base: rápido", "base"),
+            ("small: equilibrado (recomendado)", "small"),
+            ("medium: preciso, necesita GPU", "medium"),
+        ):
+            self.whisper_model_combo.addItem(label, value)
+
+        self.ignored_inputs_input = QLineEdit()
+        self.ignored_inputs_input.setPlaceholderText(
+            "Ej.: Alertas, Música de fondo"
+        )
+
+        auto_form.addRow("", self.auto_clip_check)
+        auto_form.addRow("Sensibilidad", self.sensitivity_combo)
+        auto_form.addRow("Pausa mínima", self.cooldown_input)
+        auto_form.addRow("Recorte", self.auto_before_input)
+        auto_form.addRow("", self.auto_after_input)
+        auto_form.addRow("Puntuación mínima para conservar", self.keep_score_input)
+        auto_form.addRow("Modelo de Whisper", self.whisper_model_combo)
+        auto_form.addRow("Fuentes de audio a ignorar", self.ignored_inputs_input)
+
         # --- Atajos globales --------------------------------------------
         hotkeys_card, hotkeys_form = self._card(
             "Atajos de teclado globales",
@@ -156,6 +236,7 @@ class SettingsPage(QWidget):
 
         layout.addWidget(obs_card)
         layout.addWidget(clips_card)
+        layout.addWidget(auto_card)
         layout.addWidget(hotkeys_card)
         layout.addLayout(save_row)
         layout.addStretch()
@@ -205,9 +286,23 @@ class SettingsPage(QWidget):
         self.marker_before_input.setValue(settings.marker_seconds_before)
         self.marker_after_input.setValue(settings.marker_seconds_after)
 
+        self.auto_clip_check.setChecked(settings.auto_clip_enabled)
+        self._select_data(self.sensitivity_combo, settings.auto_clip_sensitivity)
+        self.cooldown_input.setValue(settings.auto_clip_cooldown_seconds)
+        self.auto_before_input.setValue(settings.auto_clip_seconds_before)
+        self.auto_after_input.setValue(settings.auto_clip_seconds_after)
+        self.keep_score_input.setValue(settings.auto_clip_keep_score)
+        self._select_data(self.whisper_model_combo, settings.whisper_model)
+        self.ignored_inputs_input.setText(settings.auto_clip_ignored_inputs)
+
         self.hotkeys_check.setChecked(settings.hotkeys_enabled)
         self.hotkey_clip_input.setText(settings.hotkey_clip)
         self.hotkey_marker_input.setText(settings.hotkey_marker)
+
+    @staticmethod
+    def _select_data(combo, value):
+        index = combo.findData(value)
+        combo.setCurrentIndex(index if index >= 0 else 0)
 
     def current_settings(self):
         return replace(
@@ -223,6 +318,14 @@ class SettingsPage(QWidget):
             ),
             marker_seconds_before=self.marker_before_input.value(),
             marker_seconds_after=self.marker_after_input.value(),
+            auto_clip_enabled=self.auto_clip_check.isChecked(),
+            auto_clip_sensitivity=self.sensitivity_combo.currentData(),
+            auto_clip_cooldown_seconds=self.cooldown_input.value(),
+            auto_clip_seconds_before=self.auto_before_input.value(),
+            auto_clip_seconds_after=self.auto_after_input.value(),
+            auto_clip_keep_score=self.keep_score_input.value(),
+            whisper_model=self.whisper_model_combo.currentData(),
+            auto_clip_ignored_inputs=self.ignored_inputs_input.text().strip(),
             hotkeys_enabled=self.hotkeys_check.isChecked(),
             hotkey_clip=self.hotkey_clip_input.text().strip(),
             hotkey_marker=self.hotkey_marker_input.text().strip(),

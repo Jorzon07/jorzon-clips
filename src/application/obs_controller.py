@@ -7,11 +7,17 @@ resultados vuelven a la interfaz mediante señales de Qt, que se
 entregan en el hilo principal.
 """
 
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from src.domain.services.highlight_detector import (
+    AudioHighlightDetector,
+    DetectorConfig,
+    multiplier_to_db,
+)
 from src.infrastructure.obs.obs_gateway import ObsGateway
 
 
@@ -23,6 +29,12 @@ RECONNECT_INTERVAL_MS = 10000
 # Si OBS no envía el evento de repetición guardada, se pide
 # la ruta del último archivo pasado este tiempo.
 REPLAY_EVENT_GRACE_SECONDS = 8
+# Espera tras el momento antes de guardar, para incluir la reacción.
+AUTO_POST_ROLL_SECONDS = 3
+# Un guardado automático y su evento se emparejan dentro de este margen.
+AUTO_MATCH_SECONDS = 15
+# No reintentar arrancar el Replay Buffer más a menudo que esto.
+AUTO_REPLAY_RETRY_SECONDS = 60
 
 
 class ObsController(QObject):
@@ -39,6 +51,10 @@ class ObsController(QObject):
     marker_captured = Signal(float, float)
     # Mensaje de error para mostrar en la interfaz.
     error = Signal(str)
+    # Clip guardado automáticamente: (ruta, datos del momento).
+    auto_replay_saved = Signal(str, dict)
+    # El detector oyó un momento (datos del momento).
+    highlight_detected = Signal(dict)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -60,6 +76,14 @@ class ObsController(QObject):
         self._last_replay_event = 0.0
         # Estimación de la hora de inicio de la grabación actual.
         self._record_started_at = None
+
+        # Clips automáticos.
+        self._auto_enabled = False
+        self._detector = None
+        self._detector_lock = threading.Lock()
+        self._mic_inputs = []
+        self._pending_auto = None
+        self._last_auto_replay_start = 0.0
 
         self._status_timer = QTimer(self)
         self._status_timer.setInterval(STATUS_INTERVAL_MS)
@@ -136,6 +160,7 @@ class ObsController(QObject):
                 on_replay_saved=self._on_replay_saved_event,
                 on_record_state=self._on_record_state_event,
                 on_exit=self._on_obs_exit,
+                on_volume_meters=self._on_volume_meters,
             )
         except Exception as error:
             self._connecting = False
@@ -149,6 +174,13 @@ class ObsController(QObject):
 
         self._gateway = gateway
         self._connecting = False
+
+        self._mic_inputs = gateway.get_mic_inputs()
+
+        with self._detector_lock:
+            if self._detector is not None:
+                self._detector.mic_inputs = set(self._mic_inputs)
+                self._detector.reset()
 
         self.connection_changed.emit(
             True,
@@ -206,6 +238,26 @@ class ObsController(QObject):
             )
             return
 
+        with self._detector_lock:
+            detector = self._detector
+            status["audio"] = detector.snapshot() if detector else {}
+
+        status["auto_enabled"] = self._auto_enabled
+
+        if (
+            self._auto_enabled
+            and status["replay_available"]
+            and not status["replay_active"]
+            and time.time() - self._last_auto_replay_start
+            > AUTO_REPLAY_RETRY_SECONDS
+        ):
+            # Los clips automáticos necesitan el Replay Buffer en marcha.
+            self._last_auto_replay_start = time.time()
+            try:
+                gateway.start_replay_buffer()
+            except Exception:
+                pass
+
         if status["recording"] and status["record_ms"] > 0:
             # Mientras se graba, inicio = ahora - tiempo grabado.
             self._record_started_at = (
@@ -256,6 +308,9 @@ class ObsController(QObject):
             self.error.emit(f"OBS no pudo guardar el clip: {error}")
             return
 
+        self._wait_for_replay(requested_at)
+
+    def _wait_for_replay(self, requested_at):
         # Normalmente llega el evento ReplayBufferSaved con la ruta.
         # Si no llega, se pregunta directamente a OBS.
         deadline = requested_at + REPLAY_EVENT_GRACE_SECONDS
@@ -274,7 +329,124 @@ class ObsController(QObject):
             path = ""
 
         if path:
-            self.replay_saved.emit(path)
+            self._route_replay(path)
+
+    # ------------------------------------------------------------------
+    # Clips automáticos
+    # ------------------------------------------------------------------
+
+    def configure_auto(self, settings):
+        """Activar o ajustar la detección automática de momentos."""
+        ignored = [
+            name.strip()
+            for name in settings.auto_clip_ignored_inputs.split(",")
+            if name.strip()
+        ]
+
+        config = DetectorConfig(
+            sensitivity=settings.auto_clip_sensitivity,
+            cooldown_seconds=float(settings.auto_clip_cooldown_seconds),
+        )
+
+        with self._detector_lock:
+            self._auto_enabled = bool(settings.auto_clip_enabled)
+            self._detector = (
+                AudioHighlightDetector(
+                    config,
+                    mic_inputs=self._mic_inputs,
+                    ignored_inputs=ignored,
+                )
+                if self._auto_enabled
+                else None
+            )
+
+    def _on_volume_meters(self, inputs):
+        """Llega ~20 veces por segundo desde el hilo de eventos."""
+        levels = {}
+
+        for item in inputs:
+            name = item.get("inputName")
+            channels = item.get("inputLevelsMul") or []
+
+            if not name:
+                continue
+
+            magnitude = max(
+                (channel[0] for channel in channels if channel),
+                default=0.0
+            )
+            levels[name] = multiplier_to_db(magnitude)
+
+        if not levels:
+            return
+
+        with self._detector_lock:
+            detector = self._detector
+            if detector is None:
+                return
+            highlight = detector.feed(time.time(), levels)
+
+        if highlight is None:
+            return
+
+        info = {
+            "started_at": highlight.started_at,
+            "ended_at": highlight.ended_at,
+            "audio_score": highlight.score,
+            "input_name": highlight.input_name,
+            "is_mic": highlight.is_mic,
+            "peak_excess_db": highlight.peak_excess_db,
+        }
+
+        self.highlight_detected.emit(info)
+        self._submit(self._auto_save_job, info)
+
+    def _auto_save_job(self, info):
+        # Dejar unos segundos para que el clip incluya la reacción.
+        wait_until = info["ended_at"] + AUTO_POST_ROLL_SECONDS
+
+        while time.time() < wait_until and not self._closing:
+            time.sleep(0.1)
+
+        gateway = self._gateway
+
+        if gateway is None or self._closing:
+            return
+
+        try:
+            status = gateway.get_status()
+
+            if not status["replay_active"]:
+                self.error.emit(
+                    "Se detectó un momento, pero el Replay Buffer de OBS "
+                    "no está activo y no se pudo guardar."
+                )
+                return
+
+            requested_at = time.time()
+            self._pending_auto = dict(info, requested_at=requested_at)
+            gateway.save_replay_buffer()
+
+        except Exception as error:
+            self._pending_auto = None
+            self.error.emit(f"OBS no pudo guardar el clip automático: {error}")
+            return
+
+        self._wait_for_replay(requested_at)
+
+    def _route_replay(self, path):
+        """Enviar el archivo guardado como clip manual o automático."""
+        pending = self._pending_auto
+
+        if (
+            pending is not None
+            and 0 <= time.time() - pending["requested_at"] <= AUTO_MATCH_SECONDS
+        ):
+            self._pending_auto = None
+            self.auto_replay_saved.emit(path, pending)
+            return
+
+        self.replay_saved.emit(path)
 
     def start_replay_buffer(self):
         if not self._require_connection():
@@ -330,7 +502,7 @@ class ObsController(QObject):
         self._last_replay_event = time.time()
 
         if path:
-            self.replay_saved.emit(path)
+            self._route_replay(path)
 
     def _on_record_state_event(self, state, path):
         if state == RECORD_STARTED:

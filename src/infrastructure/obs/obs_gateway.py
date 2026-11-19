@@ -29,7 +29,8 @@ class ObsGateway:
         on_replay_saved,
         on_record_state,
         on_exit,
-        on_replay_state=None
+        on_replay_state=None,
+        on_volume_meters=None
     ):
         """Abrir la conexión de peticiones y la de eventos.
 
@@ -48,7 +49,13 @@ class ObsGateway:
                 host=self.host,
                 port=self.port,
                 password=self.password,
-                subs=obs.Subs.GENERAL | obs.Subs.OUTPUTS
+                subs=(
+                    obs.Subs.GENERAL
+                    | obs.Subs.OUTPUTS
+                    # Niveles de audio de cada fuente (~20 veces/s)
+                    # para detectar momentos automáticamente.
+                    | obs.Subs.INPUTVOLUMEMETERS
+                )
             )
         except Exception:
             self._close_requests()
@@ -72,11 +79,16 @@ class ObsGateway:
         def on_exit_started(data):
             on_exit()
 
+        def on_input_volume_meters(data):
+            if on_volume_meters:
+                on_volume_meters(getattr(data, "inputs", None) or [])
+
         self._events.callback.register([
             on_replay_buffer_saved,
             on_record_state_changed,
             on_replay_buffer_state_changed,
             on_exit_started,
+            on_input_volume_meters,
         ])
 
         return self.get_version()
@@ -141,6 +153,18 @@ class ObsGateway:
             "replay_active": replay_active,
             "replay_available": replay_available,
         }
+
+    def get_mic_inputs(self):
+        """Nombres de los micrófonos configurados en Ajustes > Audio."""
+        try:
+            data = self._send("GetSpecialInputs")
+        except Exception:
+            return []
+
+        return [
+            value for key, value in data.items()
+            if key.startswith("mic") and value
+        ]
 
     def start_replay_buffer(self):
         self._send("StartReplayBuffer")

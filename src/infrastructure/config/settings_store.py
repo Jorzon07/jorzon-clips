@@ -25,6 +25,17 @@ class AppSettings:
     marker_seconds_before: int = 30
     marker_seconds_after: int = 10
 
+    # Clips automáticos: detección por audio + filtro con Whisper.
+    auto_clip_enabled: bool = True
+    auto_clip_sensitivity: str = "media"      # baja, media o alta
+    auto_clip_cooldown_seconds: int = 25
+    auto_clip_seconds_before: int = 20
+    auto_clip_seconds_after: int = 4
+    auto_clip_keep_score: int = 40
+    auto_clip_ignored_inputs: str = ""        # nombres separados por comas
+    whisper_model: str = "small"              # tiny, base, small, medium
+    whisper_language: str = "es"
+
     # Atajos globales (funcionan aunque estés dentro del juego).
     hotkeys_enabled: bool = True
     hotkey_clip: str = "Ctrl+Alt+C"
