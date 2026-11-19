@@ -42,6 +42,12 @@ from src.presentation.widgets.timeline_widget import TimelineWidget
 from src.application.timeline_thumbnail_worker import (
     TimelineThumbnailWorker
 )
+from src.application.obs_controller import ObsController
+from src.domain.models.marker import Marker
+from src.infrastructure.config.settings_store import SettingsStore
+from src.infrastructure.database.marker_repository import MarkerRepository
+from src.presentation.hotkeys.global_hotkeys import GlobalHotkeys
+from src.presentation.pages.settings_page import SettingsPage
 
 APP_NAME = "Jorzon Clips"
 
@@ -156,6 +162,12 @@ QListWidget::item:selected {
     border-radius: 5px;
 }
 
+QStatusBar {
+    background-color: #191C23;
+    color: #F1F1F1;
+    border-top: 1px solid #292D36;
+}
+
 QLabel#section_title {
     font-size: 16px;
     font-weight: bold;
@@ -204,6 +216,14 @@ class JorzonClips(QMainWindow):
 
         self.clips = self.clip_library_service.get_all_clips()
 
+        # Configuración, marcadores y conexión con OBS.
+        self.settings_store = SettingsStore()
+        self.settings = self.settings_store.load()
+        self.marker_repository = MarkerRepository()
+        self.current_markers = []
+        self.obs_controller = ObsController(self)
+        self.hotkeys = GlobalHotkeys(QApplication.instance(), self)
+
         self.setWindowTitle(APP_NAME)
         self.resize(1250, 780)
         self.setMinimumSize(950, 650)
@@ -225,6 +245,7 @@ class JorzonClips(QMainWindow):
         self.active_video_fps = 30.0
 
         self.setup_ui()
+        self.setup_obs()
 
     def setup_ui(self):
 
@@ -279,10 +300,44 @@ class JorzonClips(QMainWindow):
 
         side_layout.addStretch()
 
-        obs_status = QLabel("● OBS: No conectado")
-        obs_status.setStyleSheet("color: #E9A34F; font-size: 12px;")
+        # Controles en vivo de OBS
+        self.clip_now_button = QPushButton("● Clip ahora")
+        self.clip_now_button.setObjectName("primary")
+        self.clip_now_button.setToolTip(
+            "Guarda los últimos segundos del Replay Buffer de OBS"
+        )
+        self.clip_now_button.clicked.connect(self.obs_save_clip_now)
 
-        side_layout.addWidget(obs_status)
+        self.marker_button = QPushButton("Añadir marcador")
+        self.marker_button.setObjectName("secondary")
+        self.marker_button.setToolTip(
+            "Marca este momento de la grabación en curso"
+        )
+        self.marker_button.clicked.connect(self.obs_add_marker)
+
+        self.replay_button = QPushButton("Iniciar Replay Buffer")
+        self.replay_button.setObjectName("secondary")
+        self.replay_button.clicked.connect(
+            self.obs_controller.start_replay_buffer
+        )
+        self.replay_button.hide()
+
+        self.obs_status_label = QLabel("● OBS: No conectado")
+        self.obs_status_label.setStyleSheet(
+            "color: #E9A34F; font-size: 12px;"
+        )
+        self.obs_status_label.setWordWrap(True)
+
+        self.obs_detail_label = QLabel("")
+        self.obs_detail_label.setObjectName("muted")
+        self.obs_detail_label.setWordWrap(True)
+
+        side_layout.addWidget(self.clip_now_button)
+        side_layout.addWidget(self.marker_button)
+        side_layout.addWidget(self.replay_button)
+        side_layout.addSpacing(8)
+        side_layout.addWidget(self.obs_status_label)
+        side_layout.addWidget(self.obs_detail_label)
 
         version = QLabel("JORZON CLIPS · v0.1.0")
         version.setObjectName("muted")
@@ -293,10 +348,8 @@ class JorzonClips(QMainWindow):
         self.pages.addWidget(self.create_recordings_page())
         self.pages.addWidget(self.create_clips_page())
         self.pages.addWidget(self.create_editor_page())
-        self.pages.addWidget(
-            self.create_placeholder("Configuración",
-                                    "Aquí configuraremos OBS, IA y exportación.")
-        )
+        self.settings_page = SettingsPage(self.settings)
+        self.pages.addWidget(self.settings_page)
 
         root.addWidget(sidebar)
         root.addWidget(self.pages, 1)
@@ -783,6 +836,31 @@ class JorzonClips(QMainWindow):
         export_options.addWidget(self.export_format_combo, 1)
         export_options.addWidget(self.gpu_export_checkbox)
 
+        # Marcadores creados durante el directo
+        markers_layout = QHBoxLayout()
+
+        markers_label = QLabel("Marcadores:")
+        markers_label.setObjectName("muted")
+
+        self.markers_combo = QComboBox()
+        self.markers_combo.setEnabled(False)
+        self.markers_combo.addItem("Sin marcadores")
+
+        self.use_marker_button = QPushButton("Seleccionar fragmento")
+        self.use_marker_button.setObjectName("secondary")
+        self.use_marker_button.setEnabled(False)
+        self.use_marker_button.setToolTip(
+            "Selecciona el fragmento alrededor del marcador "
+            "(ajustable en Configuración)"
+        )
+        self.use_marker_button.clicked.connect(
+            self.select_marker_fragment
+        )
+
+        markers_layout.addWidget(markers_label)
+        markers_layout.addWidget(self.markers_combo, 1)
+        markers_layout.addWidget(self.use_marker_button)
+
         # Encabezado
         layout.addWidget(title)
         layout.addWidget(description)
@@ -803,6 +881,7 @@ class JorzonClips(QMainWindow):
 
         # Herramientas de recorte
         layout.addWidget(trim_title)
+        layout.addLayout(markers_layout)
         layout.addLayout(trim_layout)
 
         # Configuración de exportación
@@ -896,6 +975,8 @@ class JorzonClips(QMainWindow):
         self.player_recording_label.setText(
             f"Reproduciendo: {recording.name}"
         )
+
+        self.load_markers(recording.path)
 
         self.media_player.play()
 
@@ -1443,7 +1524,7 @@ class JorzonClips(QMainWindow):
                 recording.path
             )
 
-            recent_item.setSizeHint(QSize(0, 100))
+            library_item.setSizeHint(QSize(0, 100))
 
             if (
                 recording.thumbnail_path
@@ -1540,6 +1621,7 @@ class JorzonClips(QMainWindow):
 
         self.media_player.stop()
         self.current_recording = None
+        self.load_markers(None)
 
         self.media_player.setSource(
             QUrl.fromLocalFile(clip.path)
@@ -1590,7 +1672,11 @@ class JorzonClips(QMainWindow):
             return
 
         try:
+            # stop() no siempre suelta el archivo en Windows;
+            # vaciar la fuente lo libera antes de borrarlo.
             self.media_player.stop()
+            self.media_player.setSource(QUrl())
+            self.invalidate_timeline_thumbnails()
 
             self.clip_library_service.delete_clip(clip)
             self.refresh_clips()
@@ -1632,6 +1718,30 @@ class JorzonClips(QMainWindow):
         )
     
     def closeEvent(self, event):
+        # Detener una exportación en curso para no dejar FFmpeg
+        # funcionando ni destruir el hilo mientras trabaja.
+        if self.export_worker and self.export_worker.isRunning():
+            answer = QMessageBox.question(
+                self,
+                "Exportación en curso",
+                "Se está exportando un clip. ¿Cancelar la "
+                "exportación y salir?",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No
+            )
+
+            if answer != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+
+            # Evitar avisos de "cancelada" mientras se cierra.
+            self.export_worker.blockSignals(True)
+            self.export_worker.cancel()
+            self.export_worker.wait()
+
+        self.hotkeys.shutdown()
+        self.obs_controller.shutdown()
+
         self.timeline_thumbnail_timer.stop()
 
         # Evitar destruir QThreads todavía activos.
@@ -1730,6 +1840,335 @@ class JorzonClips(QMainWindow):
 
     def next_frame(self):
         self.step_video_frame(1)
+
+    # ------------------------------------------------------------------
+    # OBS en vivo
+    # ------------------------------------------------------------------
+
+    def setup_obs(self):
+        controller = self.obs_controller
+
+        controller.connection_changed.connect(
+            self.on_obs_connection_changed
+        )
+        controller.status_changed.connect(self.on_obs_status_changed)
+        controller.replay_saved.connect(self.on_obs_replay_saved)
+        controller.recording_finished.connect(
+            self.on_obs_recording_finished
+        )
+        controller.marker_captured.connect(self.on_obs_marker_captured)
+        controller.error.connect(self.on_obs_error)
+
+        self.settings_page.saved.connect(self.on_settings_saved)
+        self.settings_page.connect_requested.connect(
+            lambda settings: controller.connect_to_obs(settings)
+        )
+        self.settings_page.disconnect_requested.connect(
+            controller.disconnect_from_obs
+        )
+
+        self.hotkeys.activated.connect(self.on_global_hotkey)
+
+        # Rutas ya gestionadas, para no importar dos veces
+        # el mismo archivo si OBS avisa por dos vías.
+        self.handled_obs_paths = set()
+
+        self.update_obs_controls(False)
+        self.apply_hotkeys()
+
+        if self.settings.obs_auto_connect:
+            controller.connect_to_obs(self.settings, silent=True)
+
+    def on_settings_saved(self, settings):
+        reconnect_needed = (
+            settings.obs_host != self.settings.obs_host
+            or settings.obs_port != self.settings.obs_port
+            or settings.obs_password != self.settings.obs_password
+        )
+
+        try:
+            self.settings_store.save(settings)
+        except OSError as error:
+            self.settings_page.show_feedback(
+                f"No se pudieron guardar los ajustes: {error}",
+                error=True
+            )
+            return
+
+        self.settings = settings
+        hotkey_problem = self.apply_hotkeys()
+
+        if hotkey_problem:
+            self.settings_page.show_feedback(hotkey_problem, error=True)
+        else:
+            self.settings_page.show_feedback("Cambios guardados.")
+
+        if reconnect_needed and self.obs_controller.connected:
+            self.obs_controller.connect_to_obs(settings)
+
+    def apply_hotkeys(self):
+        """Registrar los atajos globales. Devuelve un error o None."""
+        self.hotkeys.unregister_all()
+
+        if not self.settings.hotkeys_enabled or not self.hotkeys.available:
+            return None
+
+        problems = []
+
+        for name, text in (
+            ("clip", self.settings.hotkey_clip),
+            ("marker", self.settings.hotkey_marker),
+        ):
+            problem = self.hotkeys.register(name, text)
+
+            if problem:
+                problems.append(problem)
+
+        return " ".join(problems) or None
+
+    def on_global_hotkey(self, name):
+        if name == "clip":
+            self.obs_save_clip_now()
+        elif name == "marker":
+            self.obs_add_marker()
+
+    def obs_save_clip_now(self):
+        self.show_obs_message("Guardando clip en OBS…")
+        self.obs_controller.save_clip_now()
+
+    def obs_add_marker(self):
+        self.obs_controller.add_marker()
+
+    def update_obs_controls(self, connected):
+        self.clip_now_button.setEnabled(connected)
+        self.marker_button.setEnabled(connected)
+
+        if not connected:
+            self.replay_button.hide()
+            self.obs_detail_label.setText("")
+
+    def on_obs_connection_changed(self, connected, message):
+        self.update_obs_controls(connected)
+        self.settings_page.set_connection_state(connected, message)
+
+        if connected:
+            self.obs_status_label.setText("● OBS: Conectado")
+            self.obs_status_label.setStyleSheet(
+                "color: #7BD88F; font-size: 12px;"
+            )
+            self.show_obs_message(message)
+        else:
+            self.obs_status_label.setText("● OBS: No conectado")
+            self.obs_status_label.setStyleSheet(
+                "color: #E9A34F; font-size: 12px;"
+            )
+
+    def on_obs_status_changed(self, status):
+        details = []
+
+        if status.get("recording"):
+            seconds = status.get("record_ms", 0) // 1000
+            hours, remainder = divmod(seconds, 3600)
+            minutes, secs = divmod(remainder, 60)
+            state = "en pausa" if status.get("record_paused") else "grabando"
+            details.append(
+                f"● {state} {hours:02}:{minutes:02}:{secs:02}"
+            )
+        else:
+            details.append("Sin grabar")
+
+        if not status.get("replay_available"):
+            details.append("Replay Buffer desactivado en OBS")
+        elif status.get("replay_active"):
+            details.append("Replay Buffer activo")
+        else:
+            details.append("Replay Buffer detenido")
+
+        self.obs_detail_label.setText("\n".join(details))
+
+        self.replay_button.setVisible(
+            bool(status.get("replay_available"))
+            and not status.get("replay_active")
+        )
+        self.marker_button.setEnabled(bool(status.get("recording")))
+
+    def on_obs_replay_saved(self, path):
+        key = self._normalize_path(path)
+
+        if key in self.handled_obs_paths:
+            return
+
+        self.handled_obs_paths.add(key)
+
+        if not self.settings.auto_import_replays:
+            self.show_obs_message(f"Clip guardado por OBS: {path}")
+            return
+
+        recording = self.import_obs_file(path)
+
+        if recording is None:
+            return
+
+        self.show_obs_message(f"Clip importado: {recording.name}")
+
+        exporting = bool(
+            self.export_worker and self.export_worker.isRunning()
+        )
+
+        # No interrumpir una exportación en curso.
+        if self.settings.auto_open_replays and not exporting:
+            self.navigate(3)
+            self.load_recording(recording)
+
+    def on_obs_recording_finished(self, path, started_at):
+        key = self._normalize_path(path)
+
+        assigned = 0
+
+        if started_at:
+            assigned = self.marker_repository.assign_pending(
+                key, started_at
+            )
+
+        if key in self.handled_obs_paths:
+            return
+
+        self.handled_obs_paths.add(key)
+
+        if not self.settings.auto_import_recordings:
+            if assigned:
+                self.show_obs_message(
+                    f"Grabación terminada con {assigned} marcador(es)."
+                )
+            return
+
+        recording = self.import_obs_file(path)
+
+        if recording is not None:
+            extra = f" con {assigned} marcador(es)" if assigned else ""
+            self.show_obs_message(
+                f"Grabación importada{extra}: {recording.name}"
+            )
+
+    def on_obs_marker_captured(self, offset_seconds, started_at):
+        self.marker_repository.create(
+            Marker(
+                id=None,
+                offset_seconds=offset_seconds,
+                recording_started_at=started_at,
+            )
+        )
+
+        total = int(offset_seconds)
+        hours, remainder = divmod(total, 3600)
+        minutes, seconds = divmod(remainder, 60)
+
+        self.show_obs_message(
+            f"Marcador añadido en {hours:02}:{minutes:02}:{seconds:02}"
+        )
+
+    def on_obs_error(self, message):
+        self.show_obs_message(message, timeout=10000)
+
+        # Solo mostrar una ventana si la app está delante; durante
+        # el juego no conviene robar el foco.
+        if self.isActiveWindow():
+            QMessageBox.warning(self, "OBS", message)
+
+    def show_obs_message(self, message, timeout=6000):
+        self.statusBar().showMessage(message, timeout)
+
+    @staticmethod
+    def _normalize_path(path):
+        return str(Path(path).resolve())
+
+    def import_obs_file(self, path):
+        """Importar un archivo que acaba de guardar OBS."""
+        normalized = self._normalize_path(path)
+
+        existing = next(
+            (rec for rec in self.recordings if rec.path == normalized),
+            None
+        )
+
+        if existing:
+            return existing
+
+        try:
+            recording = self.recording_service.import_recording(path)
+        except Exception as error:
+            self.on_obs_error(
+                f"No se pudo importar {Path(path).name}: {error}"
+            )
+            return None
+
+        self.recordings.insert(0, recording)
+        self.refresh_recordings()
+
+        return recording
+
+    # ------------------------------------------------------------------
+    # Marcadores en el editor
+    # ------------------------------------------------------------------
+
+    def load_markers(self, recording_path):
+        self.current_markers = (
+            self.marker_repository.get_by_recording(recording_path)
+            if recording_path
+            else []
+        )
+
+        self.timeline.set_markers(
+            marker.offset_seconds * 1000
+            for marker in self.current_markers
+        )
+
+        self.markers_combo.clear()
+
+        if not self.current_markers:
+            self.markers_combo.addItem("Sin marcadores")
+            self.markers_combo.setEnabled(False)
+            self.use_marker_button.setEnabled(False)
+            return
+
+        for index, marker in enumerate(self.current_markers, start=1):
+            total = int(marker.offset_seconds)
+            hours, remainder = divmod(total, 3600)
+            minutes, seconds = divmod(remainder, 60)
+            label = marker.label or f"Marcador {index}"
+
+            self.markers_combo.addItem(
+                f"{label} · {hours:02}:{minutes:02}:{seconds:02}",
+                marker.offset_seconds
+            )
+
+        self.markers_combo.setEnabled(True)
+        self.use_marker_button.setEnabled(True)
+
+    def select_marker_fragment(self):
+        offset = self.markers_combo.currentData()
+
+        if offset is None:
+            return
+
+        duration = self.media_player.duration() / 1000
+
+        if duration <= 0:
+            return
+
+        start = max(0.0, offset - self.settings.marker_seconds_before)
+        end = min(duration, offset + self.settings.marker_seconds_after)
+
+        if end <= start:
+            return
+
+        # Fijar primero el final para que el inicio
+        # nunca quede por delante de él.
+        self.trim_end.setValue(end)
+        self.trim_start.setValue(start)
+        self.sync_timeline_from_inputs()
+
+        self.media_player.setPosition(int(start * 1000))
 
 def main():
 

@@ -2,6 +2,8 @@
 from pathlib import Path
 import cv2
 
+from src.infrastructure.media.media_probe import probe_duration
+
 
 SUPPORTED_FORMATS = {
     ".mp4", ".mkv", ".mov", ".avi", ".webm"
@@ -37,10 +39,19 @@ class MetadataService:
             if width <= 0 or height <= 0:
                 raise ValueError("Resolución de vídeo inválida.")
 
-            if fps <= 0 or frame_count <= 0:
-                raise ValueError("No se pudo determinar la duración.")
+            if fps <= 0:
+                raise ValueError("No se pudo determinar los FPS.")
 
-            duration = frame_count / fps
+            # La duración del contenedor es fiable; la estimación
+            # de OpenCV solo se usa si FFmpeg no la encuentra.
+            duration = probe_duration(path)
+
+            if duration is None:
+                if frame_count <= 0:
+                    raise ValueError(
+                        "No se pudo determinar la duración."
+                    )
+                duration = frame_count / fps
 
             fourcc_value = int(
                 capture.get(cv2.CAP_PROP_FOURCC)

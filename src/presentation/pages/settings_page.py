@@ -1,0 +1,280 @@
+
+from dataclasses import replace
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from src.presentation.hotkeys.global_hotkeys import parse_hotkey
+
+
+class SettingsPage(QWidget):
+    """Página de Configuración: conexión con OBS, clips y atajos."""
+
+    # Se emite con los ajustes nuevos al pulsar Guardar.
+    saved = Signal(object)
+    connect_requested = Signal(object)
+    disconnect_requested = Signal()
+
+    def __init__(self, settings, parent=None):
+        super().__init__(parent)
+
+        self._settings = settings
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(30, 25, 30, 25)
+        layout.setSpacing(15)
+
+        title = QLabel("Configuración")
+        title.setObjectName("page_title")
+
+        description = QLabel(
+            "Conecta Jorzon Clips con OBS para guardar clips y "
+            "marcadores mientras haces directo."
+        )
+        description.setObjectName("muted")
+
+        layout.addWidget(title)
+        layout.addWidget(description)
+
+        # --- Conexión con OBS -------------------------------------------
+        obs_card, obs_form = self._card(
+            "Conexión con OBS",
+            "En OBS: Herramientas > Ajustes del servidor WebSocket. "
+            "Activa el servidor y copia aquí el puerto y la contraseña."
+        )
+
+        self.host_input = QLineEdit()
+        self.port_input = QSpinBox()
+        self.port_input.setRange(1, 65535)
+
+        self.password_input = QLineEdit()
+        self.password_input.setEchoMode(QLineEdit.EchoMode.Password)
+
+        self.auto_connect_check = QCheckBox(
+            "Conectar automáticamente al abrir la app"
+        )
+
+        obs_form.addRow("Servidor", self.host_input)
+        obs_form.addRow("Puerto", self.port_input)
+        obs_form.addRow("Contraseña", self.password_input)
+        obs_form.addRow("", self.auto_connect_check)
+
+        buttons = QHBoxLayout()
+
+        self.connect_button = QPushButton("Conectar")
+        self.connect_button.setObjectName("primary")
+        self.connect_button.clicked.connect(self._on_connect_clicked)
+
+        self.disconnect_button = QPushButton("Desconectar")
+        self.disconnect_button.setObjectName("secondary")
+        self.disconnect_button.clicked.connect(self.disconnect_requested)
+
+        self.connection_label = QLabel("● Sin conectar")
+        self.connection_label.setObjectName("muted")
+        self.connection_label.setWordWrap(True)
+
+        buttons.addWidget(self.connect_button)
+        buttons.addWidget(self.disconnect_button)
+        buttons.addWidget(self.connection_label, 1)
+
+        obs_form.addRow(buttons)
+
+        # --- Clips y marcadores -----------------------------------------
+        clips_card, clips_form = self._card(
+            "Clips y marcadores",
+            "\"Clip ahora\" guarda el Replay Buffer de OBS (actívalo en "
+            "Ajustes > Salida > Búfer de repetición). Los marcadores "
+            "señalan momentos de la grabación en curso."
+        )
+
+        self.auto_import_replays_check = QCheckBox(
+            "Importar automáticamente cada clip del Replay Buffer"
+        )
+        self.auto_open_replays_check = QCheckBox(
+            "Abrir el clip en el editor al guardarlo"
+        )
+        self.auto_import_recordings_check = QCheckBox(
+            "Importar automáticamente la grabación al terminar de grabar"
+        )
+
+        self.marker_before_input = QSpinBox()
+        self.marker_before_input.setRange(0, 600)
+        self.marker_before_input.setSuffix(" s antes")
+
+        self.marker_after_input = QSpinBox()
+        self.marker_after_input.setRange(0, 600)
+        self.marker_after_input.setSuffix(" s después")
+
+        clips_form.addRow("", self.auto_import_replays_check)
+        clips_form.addRow("", self.auto_open_replays_check)
+        clips_form.addRow("", self.auto_import_recordings_check)
+        clips_form.addRow(
+            "Fragmento alrededor del marcador", self.marker_before_input
+        )
+        clips_form.addRow("", self.marker_after_input)
+
+        # --- Atajos globales --------------------------------------------
+        hotkeys_card, hotkeys_form = self._card(
+            "Atajos de teclado globales",
+            "Funcionan aunque estés dentro del juego. Formato: "
+            "Ctrl+Alt+C, Shift+F9, F10… También puedes usar el atajo "
+            "propio de OBS para guardar la repetición: la app lo detecta."
+        )
+
+        self.hotkeys_check = QCheckBox("Activar atajos globales")
+        self.hotkey_clip_input = QLineEdit()
+        self.hotkey_marker_input = QLineEdit()
+
+        hotkeys_form.addRow("", self.hotkeys_check)
+        hotkeys_form.addRow("Clip ahora", self.hotkey_clip_input)
+        hotkeys_form.addRow("Añadir marcador", self.hotkey_marker_input)
+
+        # --- Guardar -----------------------------------------------------
+        save_row = QHBoxLayout()
+
+        self.save_button = QPushButton("Guardar cambios")
+        self.save_button.setObjectName("primary")
+        self.save_button.clicked.connect(self._on_save_clicked)
+
+        self.feedback_label = QLabel("")
+        self.feedback_label.setObjectName("muted")
+        self.feedback_label.setWordWrap(True)
+
+        save_row.addWidget(self.save_button)
+        save_row.addWidget(self.feedback_label, 1)
+
+        layout.addWidget(obs_card)
+        layout.addWidget(clips_card)
+        layout.addWidget(hotkeys_card)
+        layout.addLayout(save_row)
+        layout.addStretch()
+
+        self.load(settings)
+        self.set_connection_state(False, "Sin conectar")
+
+    @staticmethod
+    def _card(title_text, help_text):
+        card = QFrame()
+        card.setObjectName("card")
+
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(18, 15, 18, 15)
+
+        title = QLabel(title_text)
+        title.setObjectName("section_title")
+
+        help_label = QLabel(help_text)
+        help_label.setObjectName("muted")
+        help_label.setWordWrap(True)
+
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+
+        card_layout.addWidget(title)
+        card_layout.addWidget(help_label)
+        card_layout.addLayout(form)
+
+        return card, form
+
+    def load(self, settings):
+        self._settings = settings
+
+        self.host_input.setText(settings.obs_host)
+        self.port_input.setValue(settings.obs_port)
+        self.password_input.setText(settings.obs_password)
+        self.auto_connect_check.setChecked(settings.obs_auto_connect)
+
+        self.auto_import_replays_check.setChecked(
+            settings.auto_import_replays
+        )
+        self.auto_open_replays_check.setChecked(settings.auto_open_replays)
+        self.auto_import_recordings_check.setChecked(
+            settings.auto_import_recordings
+        )
+        self.marker_before_input.setValue(settings.marker_seconds_before)
+        self.marker_after_input.setValue(settings.marker_seconds_after)
+
+        self.hotkeys_check.setChecked(settings.hotkeys_enabled)
+        self.hotkey_clip_input.setText(settings.hotkey_clip)
+        self.hotkey_marker_input.setText(settings.hotkey_marker)
+
+    def current_settings(self):
+        return replace(
+            self._settings,
+            obs_host=self.host_input.text().strip() or "localhost",
+            obs_port=self.port_input.value(),
+            obs_password=self.password_input.text(),
+            obs_auto_connect=self.auto_connect_check.isChecked(),
+            auto_import_replays=self.auto_import_replays_check.isChecked(),
+            auto_open_replays=self.auto_open_replays_check.isChecked(),
+            auto_import_recordings=(
+                self.auto_import_recordings_check.isChecked()
+            ),
+            marker_seconds_before=self.marker_before_input.value(),
+            marker_seconds_after=self.marker_after_input.value(),
+            hotkeys_enabled=self.hotkeys_check.isChecked(),
+            hotkey_clip=self.hotkey_clip_input.text().strip(),
+            hotkey_marker=self.hotkey_marker_input.text().strip(),
+        )
+
+    def _validate(self, settings):
+        if settings.hotkeys_enabled:
+            for label, text in (
+                ("Clip ahora", settings.hotkey_clip),
+                ("Añadir marcador", settings.hotkey_marker),
+            ):
+                try:
+                    parse_hotkey(text)
+                except ValueError as error:
+                    return f"Atajo \"{label}\": {error}"
+
+            if (
+                settings.hotkey_clip.lower().replace(" ", "")
+                == settings.hotkey_marker.lower().replace(" ", "")
+            ):
+                return "Los dos atajos no pueden ser iguales."
+
+        return None
+
+    def _on_save_clicked(self):
+        settings = self.current_settings()
+        problem = self._validate(settings)
+
+        if problem:
+            self.show_feedback(problem, error=True)
+            return False
+
+        self._settings = settings
+        self.saved.emit(settings)
+        return True
+
+    def _on_connect_clicked(self):
+        # Conectar siempre con lo que está escrito en pantalla.
+        if self._on_save_clicked():
+            self.connect_requested.emit(self._settings)
+
+    def show_feedback(self, text, error=False):
+        color = "#FF6B6B" if error else "#7BD88F"
+        self.feedback_label.setStyleSheet(f"color: {color};")
+        self.feedback_label.setText(text)
+
+    def set_connection_state(self, connected, message):
+        color = "#7BD88F" if connected else "#E9A34F"
+        self.connection_label.setStyleSheet(f"color: {color};")
+        self.connection_label.setText(f"● {message}")
+
+        self.disconnect_button.setEnabled(connected)
+        self.connect_button.setText(
+            "Reconectar" if connected else "Conectar"
+        )

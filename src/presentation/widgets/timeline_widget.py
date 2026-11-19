@@ -1,6 +1,6 @@
 
-from PySide6.QtCore import Qt, QRectF, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtCore import Qt, QPointF, QRectF, Signal
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 
@@ -23,6 +23,9 @@ class TimelineWidget(QWidget):
 
         self.dragging = None
         self.thumbnails = []
+
+        # Marcadores creados durante el directo (milisegundos).
+        self.markers = []
 
         self.thumbnail_start = 0
         self.thumbnail_end = 0
@@ -156,14 +159,16 @@ class TimelineWidget(QWidget):
 
         self.update()
 
-    def clear_thumbnails(self):
-        self.thumbnails = []
-        self.thumbnail_start = 0
-        self.thumbnail_end = 0
+    def set_markers(self, markers_ms):
+        self.markers = sorted(
+            int(marker) for marker in markers_ms
+        )
         self.update()
 
     def clear_thumbnails(self):
         self.thumbnails = []
+        self.thumbnail_start = 0
+        self.thumbnail_end = 0
         self.update()
 
     def _time_to_x(self, time_ms):
@@ -363,6 +368,27 @@ class TimelineWidget(QWidget):
                 int(end_x), 15,
                 int(end_x), 70
             )
+
+        # Marcadores del directo en amarillo.
+        if self.markers:
+            painter.setPen(QPen(QColor("#FFD43B"), 2))
+            painter.setBrush(QColor("#FFD43B"))
+
+            for marker in self.markers:
+                marker_x = self._time_to_x(marker)
+
+                if not left <= marker_x <= left + width:
+                    continue
+
+                painter.drawLine(
+                    int(marker_x), int(top),
+                    int(marker_x), int(top + height)
+                )
+                painter.drawPolygon(QPolygonF([
+                    QPointF(marker_x - 5, top + height + 2),
+                    QPointF(marker_x + 5, top + height + 2),
+                    QPointF(marker_x, top + height - 4),
+                ]))
 
         # Cabezal de reproducción azul.
         position_x = self._time_to_x(self.position)

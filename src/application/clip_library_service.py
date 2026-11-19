@@ -7,6 +7,7 @@ import cv2
 import imageio_ffmpeg
 
 from src.domain.models.clip import Clip
+from src.infrastructure.media.media_probe import probe_duration
 from src.infrastructure.database.clip_repository import ClipRepository
 
 
@@ -54,12 +55,14 @@ class ClipLibraryService:
             fps = capture.get(cv2.CAP_PROP_FPS)
             frame_count = capture.get(cv2.CAP_PROP_FRAME_COUNT)
 
-            if fps <= 0 or frame_count <= 0:
-                raise RuntimeError(
-                    "No se pudo determinar la duración del clip."
-                )
+            duration = probe_duration(clip_path)
 
-            duration = frame_count / fps
+            if duration is None:
+                if fps <= 0 or frame_count <= 0:
+                    raise RuntimeError(
+                        "No se pudo determinar la duración del clip."
+                    )
+                duration = frame_count / fps
 
         finally:
             capture.release()

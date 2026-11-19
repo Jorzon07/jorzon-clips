@@ -23,5 +23,6 @@ build/
 .vscode/
 .idea/
 
-# Base de datos local
+# Datos locales (la configuración incluye la contraseña de OBS)
 data/*.db
+data/settings.json
