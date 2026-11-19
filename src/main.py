@@ -2,9 +2,13 @@
 import sys
 from pathlib import Path
 from src.application.recording_service import RecordingService
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import (
+    QIcon,
+    QShortcut,
+    QKeySequence,
+)
 
-from PySide6.QtCore import Qt, QSize, QUrl
+from PySide6.QtCore import Qt, QSize, QUrl, QTimer
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -20,10 +24,24 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
     QSlider,
+    QDoubleSpinBox,
+    QProgressBar,
+    QComboBox,
+    QCheckBox,
+    QScrollArea,
+    QSizePolicy,
+    QScrollBar,
 )
 
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtMultimediaWidgets import QVideoWidget
+from src.infrastructure.media.clip_service import ClipService
+from src.application.clip_export_worker import ClipExportWorker
+from src.application.clip_library_service import ClipLibraryService
+from src.presentation.widgets.timeline_widget import TimelineWidget
+from src.application.timeline_thumbnail_worker import (
+    TimelineThumbnailWorker
+)
 
 APP_NAME = "Jorzon Clips"
 
@@ -177,10 +195,34 @@ class JorzonClips(QMainWindow):
         self.recording_service = RecordingService()
         self.recordings = self.recording_service.get_all_recordings()
 
+        self.clip_service = ClipService()
+        self.clip_library_service = ClipLibraryService()
+
+        self.current_recording = None
+        self.export_worker = None
+        self.pending_clip_source = None
+
+        self.clips = self.clip_library_service.get_all_clips()
+
         self.setWindowTitle(APP_NAME)
         self.resize(1250, 780)
         self.setMinimumSize(950, 650)
         self.setStyleSheet(STYLE)
+
+        self.timeline_thumbnail_workers = set()
+        self.timeline_thumbnail_request = None
+
+        self.timeline_thumbnail_timer = QTimer(self)
+        self.timeline_thumbnail_timer.setSingleShot(True)
+        self.timeline_thumbnail_timer.setInterval(350)
+
+        self.timeline_thumbnail_timer.timeout.connect(
+            self.request_timeline_thumbnails
+        )
+
+        self.timeline_thumbnail_generation = 0
+
+        self.active_video_fps = 30.0
 
         self.setup_ui()
 
@@ -249,10 +291,7 @@ class JorzonClips(QMainWindow):
         # Main pages
         self.pages.addWidget(self.create_dashboard())
         self.pages.addWidget(self.create_recordings_page())
-        self.pages.addWidget(
-            self.create_placeholder("Clips destacados",
-                                    "Aquí aparecerán los momentos detectados por IA.")
-        )
+        self.pages.addWidget(self.create_clips_page())
         self.pages.addWidget(self.create_editor_page())
         self.pages.addWidget(
             self.create_placeholder("Configuración",
@@ -267,6 +306,8 @@ class JorzonClips(QMainWindow):
         self.navigate(0)
 
         self.refresh_recordings()
+
+        self.refresh_clips()
 
     def create_dashboard(self):
 
@@ -425,12 +466,74 @@ class JorzonClips(QMainWindow):
 
         return page
 
-    def create_editor_page(self):
+    def create_clips_page(self):
 
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(30, 25, 30, 25)
         layout.setSpacing(15)
+
+        title = QLabel("Biblioteca de clips")
+        title.setObjectName("page_title")
+
+        description = QLabel(
+            "Todos tus clips exportados, organizados en un solo lugar."
+        )
+        description.setObjectName("muted")
+
+        actions = QHBoxLayout()
+
+        self.play_clip_button = QPushButton("▶ Reproducir")
+        self.play_clip_button.setObjectName("secondary")
+        self.play_clip_button.clicked.connect(
+            self.play_selected_clip
+        )
+
+        self.delete_clip_button = QPushButton("Eliminar clip")
+        self.delete_clip_button.setObjectName("secondary")
+        self.delete_clip_button.clicked.connect(
+            self.delete_selected_clip
+        )
+
+        actions.addWidget(self.play_clip_button)
+        actions.addWidget(self.delete_clip_button)
+        actions.addStretch()
+
+        self.clips_list = QListWidget()
+        self.clips_list.setIconSize(QSize(120, 68))
+        self.clips_list.setSpacing(5)
+
+        self.clips_list.itemDoubleClicked.connect(
+            self.play_selected_clip
+        )
+
+        layout.addWidget(title)
+        layout.addWidget(description)
+        layout.addLayout(actions)
+        layout.addWidget(self.clips_list, 1)
+
+        return page
+
+    def create_editor_page(self):
+
+        page = QWidget()
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(25, 15, 25, 15)
+        layout.setSpacing(10)
+
+        scroll.setWidget(content)
+        page_layout.addWidget(scroll)
 
         title = QLabel("Reproductor de grabaciones")
         title.setObjectName("page_title")
@@ -441,7 +544,7 @@ class JorzonClips(QMainWindow):
         description.setObjectName("muted")
 
         self.player_video = QVideoWidget()
-        self.player_video.setMinimumSize(640, 360)
+        self.player_video.setMinimumSize(480, 240)
         self.player_video.setStyleSheet(
             "background-color: #000000; border-radius: 8px;"
         )
@@ -461,6 +564,24 @@ class JorzonClips(QMainWindow):
         self.play_button.setObjectName("primary")
         self.play_button.clicked.connect(self.toggle_playback)
 
+        self.previous_frame_button = QPushButton("◀|")
+        self.previous_frame_button.setObjectName("secondary")
+        self.previous_frame_button.setToolTip(
+            "Retroceder un fotograma"
+        )
+        self.previous_frame_button.clicked.connect(
+            self.previous_frame
+        )
+
+        self.next_frame_button = QPushButton("|▶")
+        self.next_frame_button.setObjectName("secondary")
+        self.next_frame_button.setToolTip(
+            "Avanzar un fotograma"
+        )
+        self.next_frame_button.clicked.connect(
+            self.next_frame
+        )
+
         self.position_slider = QSlider(Qt.Orientation.Horizontal)
         self.position_slider.setRange(0, 0)
         self.position_slider.sliderMoved.connect(
@@ -470,9 +591,25 @@ class JorzonClips(QMainWindow):
         self.time_label = QLabel("00:00 / 00:00")
         self.time_label.setObjectName("muted")
 
+        controls.addWidget(self.previous_frame_button)
         controls.addWidget(self.play_button)
+        controls.addWidget(self.next_frame_button)
         controls.addWidget(self.position_slider, 1)
         controls.addWidget(self.time_label)
+
+        self.shortcut_previous_frame = QShortcut(
+            QKeySequence("Alt+Left"), page
+        )
+        self.shortcut_previous_frame.activated.connect(
+            self.previous_frame
+        )
+
+        self.shortcut_next_frame = QShortcut(
+            QKeySequence("Alt+Right"), page
+        )
+        self.shortcut_next_frame.activated.connect(
+            self.next_frame
+        )
 
         # Control de volumen
         volume_layout = QHBoxLayout()
@@ -498,12 +635,205 @@ class JorzonClips(QMainWindow):
         )
         self.player_recording_label.setObjectName("muted")
 
+
+        # Panel de selección del fragmento
+        trim_title = QLabel("Seleccionar fragmento")
+        trim_title.setObjectName("section_title")
+
+        trim_layout = QHBoxLayout()
+
+        self.trim_start = QDoubleSpinBox()
+        self.trim_start.setRange(0, 86400)
+        self.trim_start.setDecimals(2)
+        self.trim_start.setSuffix(" s")
+        self.trim_start.setPrefix("Inicio: ")
+
+        self.trim_end = QDoubleSpinBox()
+        self.trim_end.setRange(0, 86400)
+        self.trim_end.setDecimals(2)
+        self.trim_end.setSuffix(" s")
+        self.trim_end.setPrefix("Final: ")
+
+                # Línea de tiempo visual
+        self.timeline = TimelineWidget()
+
+        # Eventos de la línea de tiempo
+        self.timeline.position_changed.connect(
+            self.on_timeline_position_changed
+        )
+
+        self.timeline.trim_changed.connect(
+            self.on_timeline_trim_changed
+        )
+
+        # Controles de zoom
+        timeline_tools = QHBoxLayout()
+
+        zoom_label = QLabel("Zoom")
+        zoom_label.setObjectName("muted")
+
+        self.timeline_zoom = QSlider(
+            Qt.Orientation.Horizontal
+        )
+        self.timeline_zoom.setRange(1, 20)
+        self.timeline_zoom.setValue(1)
+        self.timeline_zoom.setMaximumWidth(220)
+
+        self.timeline_zoom_value = QLabel("1×")
+        self.timeline_zoom_value.setObjectName("muted")
+
+        self.timeline_follow = QCheckBox(
+            "Seguir reproducción"
+        )
+        self.timeline_follow.setChecked(False)
+
+        timeline_tools.addWidget(zoom_label)
+        timeline_tools.addWidget(self.timeline_zoom)
+        timeline_tools.addWidget(
+            self.timeline_zoom_value
+        )
+        timeline_tools.addStretch()
+        timeline_tools.addWidget(
+            self.timeline_follow
+        )
+
+        # Desplazamiento horizontal de la línea
+        self.timeline_scroll = QScrollBar(
+            Qt.Orientation.Horizontal
+        )
+        self.timeline_scroll.setRange(0, 0)
+
+        self.timeline_zoom.valueChanged.connect(
+            self.on_timeline_zoom_changed
+        )
+
+        self.timeline_scroll.valueChanged.connect(
+            self.timeline.set_view_start
+        )
+
+        self.timeline_follow.toggled.connect(
+            self.timeline.set_follow_playhead
+        )
+
+        self.timeline.viewport_changed.connect(
+            self.update_timeline_scrollbar
+        )
+
+        self.timeline.viewport_changed.connect(
+            lambda *_: self.schedule_timeline_thumbnails()
+        )
+
+        # Sincronización de los controles numéricos
+        self.trim_start.valueChanged.connect(
+            self.sync_timeline_from_inputs
+        )
+
+        self.trim_end.valueChanged.connect(
+            self.sync_timeline_from_inputs
+        )
+
+        mark_start_button = QPushButton("Marcar inicio")
+        mark_start_button.setObjectName("secondary")
+        mark_start_button.clicked.connect(
+            self.mark_trim_start
+        )
+
+        mark_end_button = QPushButton("Marcar final")
+        mark_end_button.setObjectName("secondary")
+        mark_end_button.clicked.connect(
+            self.mark_trim_end
+        )
+
+        export_button = QPushButton("Exportar clip")
+        export_button.setObjectName("primary")
+        export_button.clicked.connect(
+            self.export_clip
+        )
+
+        trim_layout.addWidget(self.trim_start)
+        trim_layout.addWidget(mark_start_button)
+        trim_layout.addWidget(self.trim_end)
+        trim_layout.addWidget(mark_end_button)
+        trim_layout.addWidget(export_button)
+
+        # Configuración del formato de exportación
+        export_options = QHBoxLayout()
+
+        format_label = QLabel("Formato:")
+        format_label.setObjectName("muted")
+
+        self.export_format_combo = QComboBox()
+        self.export_format_combo.addItem(
+            "Horizontal 16:9 (1920×1080)", "horizontal"
+        )
+        self.export_format_combo.addItem(
+            "Vertical 9:16 - Recorte", "vertical_crop"
+        )
+        self.export_format_combo.addItem(
+            "Vertical 9:16 - Fondo desenfocado",
+            "vertical_blur"
+        )
+
+        self.gpu_export_checkbox = QCheckBox(
+            "Usar NVIDIA GPU (NVENC)"
+        )
+        self.gpu_export_checkbox.setChecked(True)
+
+        export_options.addWidget(format_label)
+        export_options.addWidget(self.export_format_combo, 1)
+        export_options.addWidget(self.gpu_export_checkbox)
+
+        # Encabezado
         layout.addWidget(title)
         layout.addWidget(description)
+
+        # Reproductor
         layout.addWidget(self.player_video, 1)
+
+        # Controles de reproducción
         layout.addLayout(controls)
         layout.addLayout(volume_layout)
         layout.addWidget(self.player_recording_label)
+
+        # Línea de tiempo
+        layout.addWidget(self.timeline)
+
+        layout.addLayout(timeline_tools)
+        layout.addWidget(self.timeline_scroll)
+
+        # Herramientas de recorte
+        layout.addWidget(trim_title)
+        layout.addLayout(trim_layout)
+
+        # Configuración de exportación
+        layout.addLayout(export_options)
+
+        # Estado de exportación
+        export_status_layout = QHBoxLayout()
+
+        self.export_progress = QProgressBar()
+        self.export_progress.setRange(0, 100)
+        self.export_progress.setValue(0)
+        self.export_progress.setFormat("Exportación: %p%")
+        self.export_progress.setVisible(False)
+
+        self.cancel_export_button = QPushButton(
+            "Cancelar exportación"
+        )
+        self.cancel_export_button.setObjectName("secondary")
+        self.cancel_export_button.setEnabled(False)
+        self.cancel_export_button.clicked.connect(
+            self.cancel_clip_export
+        )
+
+        export_status_layout.addWidget(
+            self.export_progress, 1
+        )
+        export_status_layout.addWidget(
+            self.cancel_export_button
+        )
+
+        layout.addLayout(export_status_layout)
 
         # Eventos del reproductor
         self.media_player.positionChanged.connect(
@@ -544,17 +874,223 @@ class JorzonClips(QMainWindow):
 
     def load_recording(self, recording):
 
+        self.current_recording = recording
+
+        self.active_video_fps = (
+            float(recording.fps)
+            if recording.fps and recording.fps > 0
+            else 30.0
+        )
+
         self.media_player.stop()
+
+        self.invalidate_timeline_thumbnails()
 
         self.media_player.setSource(
             QUrl.fromLocalFile(recording.path)
         )
+
+        self.trim_start.setValue(0)
+        self.trim_end.setValue(0)
 
         self.player_recording_label.setText(
             f"Reproduciendo: {recording.name}"
         )
 
         self.media_player.play()
+
+    def mark_trim_start(self):
+
+        position = self.media_player.position() / 1000
+
+        self.trim_start.setValue(position)
+
+        self.sync_timeline_from_inputs()
+
+    def mark_trim_end(self):
+
+        position = self.media_player.position() / 1000
+
+        self.trim_end.setValue(position)
+
+        self.sync_timeline_from_inputs()
+
+    def export_clip(self):
+
+        if self.current_recording is None:
+            QMessageBox.warning(
+                self,
+                "Sin grabación",
+                "Primero selecciona una grabación."
+            )
+            return
+
+        if self.export_worker and self.export_worker.isRunning():
+            return
+
+        start_time = self.trim_start.value()
+        end_time = self.trim_end.value()
+        duration = self.media_player.duration() / 1000
+
+        if end_time <= start_time:
+            QMessageBox.warning(
+                self,
+                "Fragmento inválido",
+                "El tiempo final debe ser mayor que el inicial."
+            )
+            return
+
+        if duration <= 0 or end_time > duration:
+            QMessageBox.warning(
+                self,
+                "Tiempo inválido",
+                "El fragmento supera la duración de la grabación."
+            )
+            return
+
+        recording_name = Path(
+            self.current_recording.path
+        ).stem
+
+        default_name = f"{recording_name}_clip.mp4"
+
+        output_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Exportar clip",
+            str(self.clip_service.clips_directory / default_name),
+            "Vídeo MP4 (*.mp4)"
+        )
+
+        if not output_path:
+            return
+
+        if not output_path.lower().endswith(".mp4"):
+            output_path += ".mp4"
+
+        self.export_progress.setValue(0)
+        self.export_progress.setVisible(True)
+
+        self.cancel_export_button.setEnabled(True)
+
+        # El reproductor permanece disponible durante la exportación.
+        self.play_button.setEnabled(True)
+        self.position_slider.setEnabled(True)
+
+        self.pending_clip_source = self.current_recording.path
+
+        profile_key = self.export_format_combo.currentData()
+        use_gpu = self.gpu_export_checkbox.isChecked()
+
+        self.export_format_combo.setEnabled(False)
+        self.gpu_export_checkbox.setEnabled(False)
+
+        self.export_worker = ClipExportWorker(
+            clip_service=self.clip_service,
+            input_path=self.current_recording.path,
+            output_path=output_path,
+            start_time=start_time,
+            end_time=end_time,
+            profile_key=profile_key,
+            use_gpu=use_gpu
+        )
+
+        self.export_worker.progress.connect(
+            self.export_progress.setValue
+        )
+
+        self.export_worker.completed.connect(
+            self.on_clip_export_completed
+        )
+
+        self.export_worker.failed.connect(
+            self.on_clip_export_failed
+        )
+
+        self.export_worker.canceled.connect(
+            self.on_clip_export_canceled
+        )
+
+        self.export_worker.finished.connect(
+            self.on_clip_export_thread_finished
+        )
+
+        self.export_worker.start()
+
+    def cancel_clip_export(self):
+
+        if self.export_worker and self.export_worker.isRunning():
+
+            self.cancel_export_button.setEnabled(False)
+            self.cancel_export_button.setText(
+                "Cancelando..."
+            )
+
+            self.export_worker.cancel()
+
+
+    def on_clip_export_completed(self, output_path):
+
+        try:
+            clip = self.clip_library_service.register_clip(
+                path=output_path,
+                source_recording_path=self.pending_clip_source
+            )
+
+            self.refresh_clips()
+
+            QMessageBox.information(
+                self,
+                "Clip exportado",
+                f"El clip se generó y guardó correctamente.\n\n"
+                f"Nombre: {clip.name}\n"
+                f"Duración: {clip.duration_formatted}\n"
+                f"Resolución: {clip.resolution}\n\n"
+                "Puedes encontrarlo en Clips destacados."
+            )
+
+        except Exception as error:
+
+            QMessageBox.warning(
+                self,
+                "Clip exportado parcialmente",
+                "El vídeo se generó correctamente, pero no "
+                "se pudo registrar en la biblioteca.\n\n"
+                f"Archivo: {output_path}\n\n"
+                f"Error: {error}"
+            )
+
+        finally:
+            self.pending_clip_source = None
+
+    def on_clip_export_failed(self, error):
+
+        QMessageBox.critical(
+            self,
+            "Error al exportar",
+            error
+        )
+
+    def on_clip_export_canceled(self):
+
+        QMessageBox.information(
+            self,
+            "Exportación cancelada",
+            "La exportación se canceló correctamente."
+        )
+
+    def on_clip_export_thread_finished(self):
+
+        self.play_button.setEnabled(True)
+        self.position_slider.setEnabled(True)
+
+        self.cancel_export_button.setEnabled(False)
+        self.cancel_export_button.setText(
+            "Cancelar exportación"
+        )
+
+        self.export_progress.setVisible(False)
+        self.export_format_combo.setEnabled(True)
+        self.gpu_export_checkbox.setEnabled(True)
 
     def toggle_playback(self):
 
@@ -588,10 +1124,175 @@ class JorzonClips(QMainWindow):
 
         self.update_time_label()
 
+        self.timeline.set_position(position)
+
+
     def update_player_duration(self, duration):
 
         self.position_slider.setRange(0, duration)
+
+        duration_seconds = duration / 1000
+
+        # Actualizar la duración de la línea de tiempo
+        self.timeline.set_duration(duration)
+
+        if duration > 0 and self.timeline_zoom.value() != 1:
+            self.timeline_zoom.setValue(1)
+
+        # Actualizar los controles numéricos
+        self.trim_start.blockSignals(True)
+        self.trim_end.blockSignals(True)
+
+        try:
+            self.trim_start.setMaximum(duration_seconds)
+            self.trim_end.setMaximum(duration_seconds)
+
+            self.trim_start.setValue(0)
+            self.trim_end.setValue(duration_seconds)
+
+        finally:
+            self.trim_start.blockSignals(False)
+            self.trim_end.blockSignals(False)
+
         self.update_time_label()
+
+        if duration > 0:
+            self.schedule_timeline_thumbnails()
+    
+
+    def schedule_timeline_thumbnails(self):
+        """Programar una actualización al terminar el movimiento."""
+        if self.timeline.duration <= 0:
+            return
+
+        self.timeline_thumbnail_timer.start(350)
+
+    def invalidate_timeline_thumbnails(self):
+        """Invalidar resultados de solicitudes anteriores."""
+        self.timeline_thumbnail_timer.stop()
+        self.timeline_thumbnail_generation += 1
+        self.timeline_thumbnail_request = None
+
+        for worker in list(self.timeline_thumbnail_workers):
+            worker.requestInterruption()
+
+        self.timeline.clear_thumbnails()
+
+    def request_timeline_thumbnails(self):
+        """Generar miniaturas para la ventana temporal visible."""
+        source = self.media_player.source()
+
+        if source.isEmpty():
+            return
+
+        video_path = source.toLocalFile()
+
+        if not video_path:
+            return
+
+        duration_ms = self.timeline.duration
+
+        if duration_ms <= 0:
+            return
+
+        start_ms = self.timeline.view_start
+        end_ms = min(
+            duration_ms,
+            start_ms + self.timeline.visible_duration()
+        )
+
+        if end_ms <= start_ms:
+            return
+
+        count = 12
+
+        request = (
+            video_path,
+            duration_ms,
+            start_ms,
+            end_ms,
+            count
+        )
+
+        if request == self.timeline_thumbnail_request:
+            return
+
+        self.timeline_thumbnail_generation += 1
+        generation = self.timeline_thumbnail_generation
+
+        self.timeline_thumbnail_request = request
+
+        # Las miniaturas antiguas dejan de representar
+        # el intervalo actual.
+        self.timeline.clear_thumbnails()
+
+        for worker in list(self.timeline_thumbnail_workers):
+            worker.requestInterruption()
+
+        worker = TimelineThumbnailWorker(
+            video_path=video_path,
+            duration_ms=duration_ms,
+            start_ms=start_ms,
+            end_ms=end_ms,
+            count=count,
+            request_key=(generation, request)
+        )
+
+        self.timeline_thumbnail_workers.add(worker)
+
+        worker.completed.connect(
+            self.on_timeline_thumbnails_ready
+        )
+
+        worker.failed.connect(
+            self.on_timeline_thumbnails_failed
+        )
+
+        worker.finished.connect(
+            lambda w=worker:
+                self.on_timeline_worker_finished(w)
+        )
+
+        worker.start()
+
+    def on_timeline_thumbnails_ready(self, key, paths):
+        generation, request = key
+
+        if generation != self.timeline_thumbnail_generation:
+            return
+
+        if request != self.timeline_thumbnail_request:
+            return
+
+        _, _, start_ms, end_ms, _ = request
+
+        self.timeline.set_thumbnails(
+            paths,
+            start_ms=start_ms,
+            end_ms=end_ms
+        )
+
+    def on_timeline_thumbnails_failed(self, key, error):
+        generation, request = key
+
+        if generation != self.timeline_thumbnail_generation:
+            return
+
+        if request != self.timeline_thumbnail_request:
+            return
+
+        print(
+            "[Jorzon Clips] Error al generar "
+            f"miniaturas adaptativas: {error}"
+        )
+
+        # Permitir reintentar.
+        self.timeline_thumbnail_request = None
+ 
+    def on_timeline_worker_finished(self, worker):
+        """Liberar el trabajador cuando finalice."""
+        self.timeline_thumbnail_workers.discard(worker)
+        worker.deleteLater()
 
     def update_time_label(self):
 
@@ -772,6 +1473,263 @@ class JorzonClips(QMainWindow):
         if value_label:
             value_label.setText(str(count))
 
+    def refresh_clips(self):
+
+        self.clips = self.clip_library_service.get_all_clips()
+        self.clips_list.clear()
+
+        for clip in self.clips:
+
+            item = QListWidgetItem(
+                f"▶  {clip.name}\n"
+                f"{clip.resolution} · "
+                f"{clip.duration_formatted} · "
+                f"{clip.file_size / (1024 * 1024):.1f} MB"
+            )
+
+            item.setData(
+                Qt.ItemDataRole.UserRole,
+                clip.id
+            )
+
+            item.setSizeHint(QSize(0, 100))
+
+            if (
+                clip.thumbnail_path
+                and Path(clip.thumbnail_path).is_file()
+            ):
+                item.setIcon(QIcon(clip.thumbnail_path))
+
+            self.clips_list.addItem(item)
+
+    def play_selected_clip(self, item=None):
+
+        if item is None:
+            selected = self.clips_list.selectedItems()
+
+            if not selected:
+                QMessageBox.information(
+                    self,
+                    "Biblioteca de clips",
+                    "Selecciona un clip primero."
+                )
+                return
+
+            item = selected[0]
+
+        clip_id = item.data(Qt.ItemDataRole.UserRole)
+
+        clip = next(
+            (clip for clip in self.clips if clip.id == clip_id),
+            None
+        )
+
+        if clip is None or not clip.file_exists:
+            QMessageBox.warning(
+                self,
+                "Clip no disponible",
+                "No se encontró el archivo del clip."
+            )
+            return
+
+        self.active_video_fps = (
+            float(clip.fps)
+            if clip.fps and clip.fps > 0
+            else 30.0
+        )
+
+        self.media_player.stop()
+        self.current_recording = None
+
+        self.media_player.setSource(
+            QUrl.fromLocalFile(clip.path)
+        )
+
+        self.player_recording_label.setText(
+            f"Reproduciendo clip: {clip.name}"
+        )
+
+        self.pages.setCurrentIndex(3)
+        self.media_player.play()
+
+        self.invalidate_timeline_thumbnails()
+
+    def delete_selected_clip(self):
+
+        selected = self.clips_list.selectedItems()
+
+        if not selected:
+            QMessageBox.information(
+                self,
+                "Biblioteca de clips",
+                "Selecciona el clip que deseas eliminar."
+            )
+            return
+
+        clip_id = selected[0].data(Qt.ItemDataRole.UserRole)
+
+        clip = next(
+            (clip for clip in self.clips if clip.id == clip_id),
+            None
+        )
+
+        if clip is None:
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Eliminar clip",
+            f"¿Deseas eliminar '{clip.name}'?\n\n"
+            "Se eliminará el archivo de vídeo y su miniatura. "
+            "La grabación original permanecerá intacta.",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No
+        )
+
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            self.media_player.stop()
+
+            self.clip_library_service.delete_clip(clip)
+            self.refresh_clips()
+
+            QMessageBox.information(
+                self,
+                "Clip eliminado",
+                "El clip se eliminó correctamente."
+            )
+
+        except Exception as error:
+            QMessageBox.critical(
+                self,
+                "Error",
+                str(error)
+            )
+    
+    def on_timeline_position_changed(self, position_ms):
+        """Mover el reproductor desde la línea de tiempo."""
+        self.media_player.setPosition(position_ms)
+
+    def on_timeline_trim_changed(self, start_ms, end_ms):
+        """Actualizar los controles de recorte desde la línea de tiempo."""
+        self.trim_start.blockSignals(True)
+        self.trim_end.blockSignals(True)
+
+        try:
+            self.trim_start.setValue(start_ms / 1000)
+            self.trim_end.setValue(end_ms / 1000)
+        finally:
+            self.trim_start.blockSignals(False)
+            self.trim_end.blockSignals(False)
+
+    def sync_timeline_from_inputs(self):
+        """Actualizar la línea de tiempo desde los controles numéricos."""
+        self.timeline.set_trim(
+            int(self.trim_start.value() * 1000),
+            int(self.trim_end.value() * 1000)
+        )
+    
+    def closeEvent(self, event):
+        self.timeline_thumbnail_timer.stop()
+
+        # Evitar destruir QThreads todavía activos.
+        for worker in list(self.timeline_thumbnail_workers):
+            worker.requestInterruption()
+
+        for worker in list(self.timeline_thumbnail_workers):
+            if worker.isRunning():
+                worker.wait()
+
+        super().closeEvent(event)
+
+    
+    def on_timeline_zoom_changed(self, zoom):
+        """Modificar el nivel de zoom."""
+        self.timeline.set_zoom(zoom)
+
+        self.timeline_zoom_value.setText(
+            f"{zoom}×"
+        )
+
+        self.update_timeline_scrollbar(
+            self.timeline.view_start,
+            self.timeline.max_view_start()
+        )
+
+    def update_timeline_scrollbar(
+        self, view_start, max_start
+    ):
+        """Sincronizar la barra de desplazamiento."""
+        self.timeline_scroll.blockSignals(True)
+
+        try:
+            self.timeline_scroll.setRange(
+                0, max_start
+            )
+            self.timeline_scroll.setValue(
+                view_start
+            )
+
+            self.timeline_scroll.setPageStep(
+                max(
+                    1,
+                    self.timeline.visible_duration()
+                )
+            )
+
+            self.timeline_scroll.setEnabled(
+                max_start > 0
+            )
+
+        finally:
+            self.timeline_scroll.blockSignals(False)
+
+    def step_video_frame(self, direction):
+        """Avanzar o retroceder aproximadamente un fotograma."""
+        if self.media_player.source().isEmpty():
+            return
+
+        duration = self.media_player.duration()
+
+        if duration <= 0:
+            return
+
+        fps = self.active_video_fps
+
+        if fps <= 0:
+            fps = 30.0
+
+        frame_duration_ms = 1000.0 / fps
+
+        # Detener la reproducción para editar.
+        self.media_player.pause()
+
+        current = self.media_player.position()
+
+        # Evitar errores acumulados por redondeo.
+        current_frame = round(
+            current / frame_duration_ms
+        )
+
+        target_frame = current_frame + direction
+
+        target_ms = round(
+            target_frame * frame_duration_ms
+        )
+
+        target_ms = max(
+            0, min(target_ms, duration)
+        )
+
+        self.media_player.setPosition(target_ms)
+
+    def previous_frame(self):
+        self.step_video_frame(-1)
+
+    def next_frame(self):
+        self.step_video_frame(1)
 
 def main():
 
