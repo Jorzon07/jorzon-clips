@@ -39,6 +39,7 @@ class ClipAnalysis:
     suggested_end: float
     transcript: str
     reasons: List[str] = field(default_factory=list)
+    title: str = ""
 
 
 def _words(transcript):
@@ -136,17 +137,13 @@ def analyze_clip(
     nearby = _text_between(transcript, trigger_start - 8, trigger_end + 4)
     speech_score, reasons = text_score(nearby)
 
-    nearby_words = [
-        word for word in words
-        if trigger_start - 8 <= word["start"] <= trigger_end + 4
-    ]
-    if len(nearby_words) >= 6 and speech_score < 30:
-        speech_score += 10
-        reasons.append("hablas durante el momento")
-
     reasons.insert(0, f"audio {audio_score:.0f}/100")
 
-    score = 0.55 * audio_score + 0.45 * speech_score
+    # Un pico de volumen solo no basta: hace falta una reacción real
+    # (risas, exclamaciones, frases típicas). El micro pesa más que el
+    # audio del escritorio, que incluye Discord y música.
+    audio_weight = 0.45 if is_mic else 0.35
+    score = audio_weight * audio_score + (1 - audio_weight) * speech_score
 
     # Un momento muy fuerte del juego sin palabras también vale.
     if not words and not is_mic and audio_score >= 70:
@@ -176,4 +173,45 @@ def analyze_clip(
         suggested_end=round(end, 2),
         transcript=full_text,
         reasons=reasons,
+    )
+
+
+def apply_verdict(analysis, verdict, transcript, duration, keep_score=70,
+                  min_length=8.0, max_length=60.0):
+    """Sustituir la nota por la del juez de IA y usar su recorte.
+
+    verdict: dict con score, keep, category, title, start, end, reason.
+    """
+    words = _words(transcript)
+
+    start = max(0.0, min(float(verdict["start"]), duration))
+    end = max(0.0, min(float(verdict["end"]), duration))
+
+    if end - start < min_length:
+        # Tramo inválido o muy corto: quedarse con el de las reglas.
+        start, end = analysis.suggested_start, analysis.suggested_end
+    else:
+        if end - start > max_length:
+            end = start + max_length
+        if words:
+            start = max(0.0, _snap_start(transcript, start, search=2.0))
+            end = min(duration, _snap_end(words, end))
+
+    score = float(verdict["score"])
+    keep = bool(verdict["keep"]) and score >= keep_score
+
+    reasons = [f"IA {score:.0f}/100"]
+    if verdict.get("category") and verdict["category"] != "ninguno":
+        reasons.append(verdict["category"])
+    if verdict.get("reason"):
+        reasons.append(verdict["reason"])
+
+    return ClipAnalysis(
+        score=round(score, 1),
+        keep=keep,
+        suggested_start=round(start, 2),
+        suggested_end=round(end, 2),
+        transcript=analysis.transcript,
+        reasons=reasons,
+        title=verdict.get("title", ""),
     )

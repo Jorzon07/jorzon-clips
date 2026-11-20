@@ -67,8 +67,9 @@ class AutoClipsPage(QWidget):
 
         description = QLabel(
             "La app escucha tu micro y el audio del juego durante el "
-            "directo, guarda los momentos fuertes y Whisper descarta "
-            "los flojos. Abre uno para ajustar el recorte y exportarlo."
+            "directo y guarda los momentos fuertes. Whisper los transcribe "
+            "y Gemini decide cuáles valen para redes. Abre uno para "
+            "ajustar el recorte y exportarlo."
         )
         description.setObjectName("muted")
         description.setWordWrap(True)
@@ -181,12 +182,14 @@ class AutoClipsPage(QWidget):
 
             short = " · 🎬 Short listo" if clip.short_path and Path(clip.short_path).is_file() else ""
             lines = [f"{score} · {status}{short} · {name}"]
+            if clip.title:
+                lines.insert(0, clip.title)
 
             if clip.suggested_start is not None:
                 lines.append(
                     f"Recorte propuesto {_format_seconds(clip.suggested_start)}"
                     f" – {_format_seconds(clip.suggested_end)}"
-                    + (f" · {clip.reasons}" if clip.reasons else "")
+                    + (f" · {clip.reasons[:160]}" if clip.reasons else "")
                 )
             elif clip.error:
                 lines.append(f"Error: {clip.error[:120]}")
@@ -199,7 +202,7 @@ class AutoClipsPage(QWidget):
 
             item = QListWidgetItem("\n".join(lines))
             item.setData(Qt.ItemDataRole.UserRole, clip.id)
-            item.setSizeHint(QSize(0, 90))
+            item.setSizeHint(QSize(0, 110 if clip.title else 90))
 
             thumbnail = self._thumbnails.get(clip.recording_path)
             if thumbnail and Path(thumbnail).is_file():

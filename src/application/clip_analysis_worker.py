@@ -11,7 +11,8 @@ from dataclasses import asdict
 
 from PySide6.QtCore import QObject, Signal
 
-from src.domain.services.clip_scoring import analyze_clip
+from src.domain.services.clip_scoring import analyze_clip, apply_verdict
+from src.infrastructure.ai.clip_judge import GeminiClipJudge
 from src.infrastructure.app_logging import get_logger
 from src.infrastructure.media.shorts_renderer import render_short
 
@@ -54,6 +55,9 @@ class ClipAnalysisWorker(QObject):
         """job: dict con clip_id, path, duration, trigger_start,
         trigger_end, audio_score, is_mic, seconds_before,
         seconds_after, keep_score, model, language.
+
+        Opcional: "judge" (dict con api_key, model, keep_score,
+        context) para que Gemini decida si el clip vale la pena.
 
         Opcional: "export" (dict con output, layout, camera_rect,
         subtitles, use_gpu, input_size, force) para crear el Short
@@ -110,7 +114,22 @@ class ClipAnalysisWorker(QObject):
             if self.isInterruptionRequested():
                 break
 
+            judge_error = ""
+            if job.get("judge"):
+                try:
+                    analysis = self._judge(job, transcript, analysis)
+                except Exception as error:
+                    # Sin IA (sin conexión, límite gratuito…): se quedan
+                    # las reglas y se avisa en los motivos.
+                    log.warning("Juez de IA no disponible para el clip %s: %s", clip_id, error)
+                    judge_error = str(error) or type(error).__name__
+                    analysis.reasons.append(f"sin IA: {judge_error}")
+
+            if self.isInterruptionRequested():
+                break
+
             result = asdict(analysis)
+            result["judge_error"] = judge_error
             result["device"] = getattr(transcriber, "device", None) or ""
             result["words"] = [
                 word
@@ -148,6 +167,27 @@ class ClipAnalysisWorker(QObject):
 
             if not self.isInterruptionRequested():
                 self.finished_clip.emit(clip_id, result)
+
+    def _judge(self, job, transcript, analysis):
+        config = job["judge"]
+        judge = GeminiClipJudge(config["api_key"], config.get("model"))
+        verdict = judge.judge(
+            transcript,
+            duration=job["duration"],
+            trigger_start=job["trigger_start"],
+            trigger_end=job["trigger_end"],
+            input_name=job.get("input_name", ""),
+            is_mic=job["is_mic"],
+            context=config.get("context", ""),
+        )
+        log.info(
+            "IA clip %s: %s/100 keep=%s %s (%s)", job["clip_id"],
+            verdict["score"], verdict["keep"], verdict["title"], judge.model,
+        )
+        return apply_verdict(
+            analysis, verdict, transcript, job["duration"],
+            keep_score=config.get("keep_score", 70),
+        )
 
     def _get_transcriber(self, model, language):
         key = (model, language)

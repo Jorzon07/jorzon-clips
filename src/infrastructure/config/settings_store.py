@@ -36,6 +36,13 @@ class AppSettings:
     whisper_model: str = "small"              # tiny, base, small, medium
     whisper_language: str = "es"
 
+    # Juez de IA (Gemini): decide qué clips valen para redes.
+    ai_judge_enabled: bool = True
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-flash-latest"
+    ai_keep_score: int = 70
+    ai_channel_context: str = ""
+
     # Shorts verticales 1080x1920.
     short_auto_export: bool = True
     short_layout: str = "camara"              # camara o desenfocado

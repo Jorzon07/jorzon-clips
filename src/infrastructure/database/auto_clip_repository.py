@@ -39,7 +39,7 @@ class AutoClipRepository:
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(auto_clips)")
             }
-            for column in ("camera_rect", "words_json", "short_path"):
+            for column in ("camera_rect", "words_json", "short_path", "title"):
                 if column not in existing:
                     connection.execute(
                         f"ALTER TABLE auto_clips ADD COLUMN {column} "
@@ -78,7 +78,8 @@ class AutoClipRepository:
                 UPDATE auto_clips
                 SET status = ?, score = ?, transcript = ?, reasons = ?,
                     suggested_start = ?, suggested_end = ?, error = ?,
-                    camera_rect = ?, words_json = ?, short_path = ?
+                    camera_rect = ?, words_json = ?, short_path = ?,
+                    title = ?
                 WHERE id = ?
             """, (
                 clip.status,
@@ -91,6 +92,7 @@ class AutoClipRepository:
                 clip.camera_rect,
                 clip.words_json,
                 clip.short_path,
+                clip.title,
                 clip.id,
             ))
 
@@ -150,4 +152,5 @@ class AutoClipRepository:
             camera_rect=row["camera_rect"],
             words_json=row["words_json"],
             short_path=row["short_path"],
+            title=row["title"],
         )

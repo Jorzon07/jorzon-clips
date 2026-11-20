@@ -1,4 +1,5 @@
 
+import threading
 from dataclasses import replace
 
 from PySide6.QtCore import Qt, Signal
@@ -30,6 +31,9 @@ class SettingsPage(QWidget):
     connect_requested = Signal(object)
     disconnect_requested = Signal()
     detect_camera_requested = Signal()
+    reevaluate_requested = Signal()
+    # Resultado de "Probar clave" (desde un hilo): (correcto, mensaje).
+    _ai_test_done = Signal(bool, str)
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -151,7 +155,7 @@ class SettingsPage(QWidget):
             "Clips automáticos",
             "La app escucha el volumen de tus fuentes de audio en OBS y "
             "guarda el Replay Buffer cuando hay un momento fuerte. Luego "
-            "Whisper lo transcribe y descarta los flojos. La primera vez "
+            "Whisper lo transcribe y Gemini (o reglas simples) elige. La primera vez "
             "se descarga el modelo de Whisper (small ≈ 460 MB). Pon el "
             "Replay Buffer de OBS en 60 segundos o más."
         )
@@ -203,9 +207,72 @@ class SettingsPage(QWidget):
         auto_form.addRow("Pausa mínima", self.cooldown_input)
         auto_form.addRow("Recorte", self.auto_before_input)
         auto_form.addRow("", self.auto_after_input)
-        auto_form.addRow("Puntuación mínima para conservar", self.keep_score_input)
+        auto_form.addRow("Nota mínima (sin IA)", self.keep_score_input)
         auto_form.addRow("Modelo de Whisper", self.whisper_model_combo)
         auto_form.addRow("Fuentes de audio a ignorar", self.ignored_inputs_input)
+
+        # --- Juez de IA (Gemini) --------------------------------------
+        ai_card, ai_form = self._card(
+            "Juez de IA (Gemini)",
+            "Gemini lee lo que se dijo en cada clip y decide si vale para "
+            "redes: si tiene gracia o gancho y se entiende sin contexto. "
+            "También propone un título y dónde cortar. Crea una clave "
+            "gratis en aistudio.google.com/apikey. Se envía a Google solo "
+            "el texto transcrito, no el vídeo. Sin clave se usan reglas "
+            "simples."
+        )
+
+        self.ai_enabled_check = QCheckBox("Usar Gemini para elegir los clips")
+
+        self.gemini_key_input = QLineEdit()
+        self.gemini_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.gemini_key_input.setPlaceholderText("Pega aquí tu clave de Gemini")
+
+        self.gemini_model_input = QLineEdit()
+        self.gemini_model_input.setPlaceholderText("gemini-flash-latest")
+
+        self.ai_keep_score_input = QSpinBox()
+        self.ai_keep_score_input.setRange(0, 100)
+        self.ai_keep_score_input.setSuffix(" / 100")
+        self.ai_keep_score_input.setToolTip(
+            "60: más clips, algunos flojos. 70: equilibrado. "
+            "80: solo los muy buenos."
+        )
+
+        self.ai_context_input = QLineEdit()
+        self.ai_context_input.setPlaceholderText(
+            "Ej.: Juego Minecraft con amigos en Discord, humor y caos"
+        )
+
+        self.ai_test_button = QPushButton("Probar clave")
+        self.ai_test_button.setObjectName("secondary")
+        self.ai_test_button.clicked.connect(self._test_ai_key)
+
+        self.ai_reevaluate_button = QPushButton("Reevaluar los clips guardados")
+        self.ai_reevaluate_button.setObjectName("secondary")
+        self.ai_reevaluate_button.setToolTip(
+            "Guarda los ajustes y vuelve a juzgar todos los clips "
+            "automáticos con la transcripción que ya tienen."
+        )
+        self.ai_reevaluate_button.clicked.connect(self._on_reevaluate_clicked)
+
+        self.ai_status_label = QLabel("")
+        self.ai_status_label.setObjectName("muted")
+        self.ai_status_label.setWordWrap(True)
+        self._ai_test_done.connect(self._on_ai_test_done)
+
+        ai_buttons = QHBoxLayout()
+        ai_buttons.addWidget(self.ai_test_button)
+        ai_buttons.addWidget(self.ai_reevaluate_button)
+        ai_buttons.addStretch()
+
+        ai_form.addRow("", self.ai_enabled_check)
+        ai_form.addRow("Clave de API", self.gemini_key_input)
+        ai_form.addRow("Modelo", self.gemini_model_input)
+        ai_form.addRow("Nota mínima de la IA", self.ai_keep_score_input)
+        ai_form.addRow("Sobre tu canal", self.ai_context_input)
+        ai_form.addRow("", ai_buttons)
+        ai_form.addRow("", self.ai_status_label)
 
         # --- Formato vertical (Shorts) -----------------------------------
         short_card, short_form = self._card(
@@ -294,6 +361,7 @@ class SettingsPage(QWidget):
         layout.addWidget(obs_card)
         layout.addWidget(clips_card)
         layout.addWidget(auto_card)
+        layout.addWidget(ai_card)
         layout.addWidget(short_card)
         layout.addWidget(hotkeys_card)
         layout.addLayout(save_row)
@@ -352,6 +420,12 @@ class SettingsPage(QWidget):
         self.keep_score_input.setValue(settings.auto_clip_keep_score)
         self._select_data(self.whisper_model_combo, settings.whisper_model)
         self.ignored_inputs_input.setText(settings.auto_clip_ignored_inputs)
+
+        self.ai_enabled_check.setChecked(settings.ai_judge_enabled)
+        self.gemini_key_input.setText(settings.gemini_api_key)
+        self.gemini_model_input.setText(settings.gemini_model)
+        self.ai_keep_score_input.setValue(settings.ai_keep_score)
+        self.ai_context_input.setText(settings.ai_channel_context)
 
         self.short_auto_check.setChecked(settings.short_auto_export)
         self.short_subtitles_check.setChecked(settings.short_subtitles)
@@ -422,6 +496,13 @@ class SettingsPage(QWidget):
             auto_clip_keep_score=self.keep_score_input.value(),
             whisper_model=self.whisper_model_combo.currentData(),
             auto_clip_ignored_inputs=self.ignored_inputs_input.text().strip(),
+            ai_judge_enabled=self.ai_enabled_check.isChecked(),
+            gemini_api_key=self.gemini_key_input.text().strip(),
+            gemini_model=(
+                self.gemini_model_input.text().strip() or "gemini-flash-latest"
+            ),
+            ai_keep_score=self.ai_keep_score_input.value(),
+            ai_channel_context=self.ai_context_input.text().strip(),
             short_auto_export=self.short_auto_check.isChecked(),
             short_subtitles=self.short_subtitles_check.isChecked(),
             short_layout=self.short_layout_combo.currentData(),
@@ -462,6 +543,38 @@ class SettingsPage(QWidget):
         self._settings = settings
         self.saved.emit(settings)
         return True
+
+    def _on_reevaluate_clicked(self):
+        if self._on_save_clicked():
+            self.reevaluate_requested.emit()
+
+    def _test_ai_key(self):
+        key = self.gemini_key_input.text().strip()
+        if not key:
+            self.ai_status_label.setText("Escribe primero la clave.")
+            return
+
+        model = self.gemini_model_input.text().strip() or "gemini-flash-latest"
+        self.ai_test_button.setEnabled(False)
+        self.ai_status_label.setText("Probando la clave…")
+
+        def run():
+            # Importar aquí para no cargar nada de red al abrir la página.
+            from src.infrastructure.ai.clip_judge import GeminiClipJudge
+
+            try:
+                used = GeminiClipJudge(key, model, timeout=20, retries=0).test()
+                self._ai_test_done.emit(True, f"Clave correcta. Modelo: {used}")
+            except Exception as error:
+                self._ai_test_done.emit(False, str(error))
+
+        threading.Thread(target=run, name="gemini-test", daemon=True).start()
+
+    def _on_ai_test_done(self, ok, message):
+        self.ai_test_button.setEnabled(True)
+        color = "#7BD88F" if ok else "#E9A34F"
+        self.ai_status_label.setStyleSheet(f"color: {color};")
+        self.ai_status_label.setText(message)
 
     def _on_connect_clicked(self):
         # Conectar siempre con lo que está escrito en pantalla.

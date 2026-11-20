@@ -36,3 +36,5 @@ class AutoClip:
     words_json: str = ""
     # Short vertical exportado automáticamente.
     short_path: str = ""
+    # Título propuesto por la IA para redes.
+    title: str = ""

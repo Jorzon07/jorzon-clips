@@ -2063,6 +2063,7 @@ class JorzonClips(QMainWindow):
         self.refresh_auto_clips()
 
         self.settings_page.saved.connect(self.on_settings_saved)
+        self.settings_page.reevaluate_requested.connect(self.reevaluate_auto_clips)
         self.settings_page.connect_requested.connect(
             lambda settings: controller.connect_to_obs(settings)
         )
@@ -2502,7 +2503,16 @@ class JorzonClips(QMainWindow):
             "keep_score": settings.auto_clip_keep_score,
             "model": settings.whisper_model,
             "language": settings.whisper_language,
+            "input_name": clip.input_name,
         }
+
+        if settings.ai_judge_enabled and settings.gemini_api_key.strip():
+            job["judge"] = {
+                "api_key": settings.gemini_api_key.strip(),
+                "model": settings.gemini_model.strip(),
+                "keep_score": settings.ai_keep_score,
+                "context": settings.ai_channel_context,
+            }
 
         if reuse_transcript and clip.words_json:
             try:
@@ -2554,6 +2564,7 @@ class JorzonClips(QMainWindow):
         clip.reasons = ", ".join(result["reasons"])
         clip.suggested_start = result["suggested_start"]
         clip.suggested_end = result["suggested_end"]
+        clip.title = result.get("title") or ""
         clip.error = ""
         clip.words_json = json.dumps(
             result.get("transcript_data") or {}, ensure_ascii=False
@@ -2581,9 +2592,15 @@ class JorzonClips(QMainWindow):
         self.analysis_device = result.get("device") or self.analysis_device
 
         verdict = "bueno" if result["keep"] else "descartado"
-        self.show_obs_message(
-            f"Clip analizado: {verdict} ({result['score']:.0f}/100)"
-        )
+        if result.get("judge_error"):
+            self.show_obs_message(
+                f"Clip analizado sin IA ({result['judge_error'][:120]}): "
+                f"{verdict} ({result['score']:.0f}/100)", 10000
+            )
+        else:
+            self.show_obs_message(
+                f"Clip analizado: {verdict} ({result['score']:.0f}/100)"
+            )
 
         self.refresh_auto_clips()
 
@@ -2750,6 +2767,32 @@ class JorzonClips(QMainWindow):
             if recording.thumbnail_path and Path(recording.thumbnail_path).is_file():
                 self.settings_page.set_preview_image(recording.thumbnail_path)
                 return
+
+    def reevaluate_auto_clips(self):
+        """Volver a juzgar todos los clips automáticos (con IA si hay clave)."""
+        count = 0
+        for clip in self.auto_clip_repository.get_all():
+            if clip.status in (STATUS_PENDING, STATUS_ANALYZING):
+                continue
+            if not Path(clip.recording_path).is_file():
+                continue
+            clip.status = STATUS_PENDING
+            clip.error = ""
+            self.auto_clip_repository.update(clip)
+            self.enqueue_analysis(clip, reuse_transcript=bool(clip.words_json))
+            count += 1
+
+        self.refresh_auto_clips()
+
+        judge = (
+            "con Gemini"
+            if self.settings.ai_judge_enabled and self.settings.gemini_api_key
+            else "con las reglas (sin clave de Gemini)"
+        )
+        self.settings_page.show_feedback(
+            f"Reevaluando {count} clips {judge}. Mira la página "
+            "Clips automáticos."
+        )
 
     def create_short(self, clip_id):
         """Crear (o rehacer) el Short de un clip automático."""
