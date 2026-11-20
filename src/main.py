@@ -2013,9 +2013,19 @@ class JorzonClips(QMainWindow):
         controller.configure_auto(self.settings)
         self.refresh_auto_clips()
 
-        # Retomar los análisis que quedaron a medias.
+        # Retomar los análisis que quedaron a medias y reintentar
+        # una vez los que fallaron (por ejemplo, por un error ya corregido).
         for clip in self.auto_clip_repository.get_unfinished():
             self.enqueue_analysis(clip)
+
+        for clip in self.auto_clips:
+            if clip.status == STATUS_ERROR and Path(clip.recording_path).is_file():
+                clip.status = STATUS_PENDING
+                clip.error = ""
+                self.auto_clip_repository.update(clip)
+                self.enqueue_analysis(clip)
+
+        self.refresh_auto_clips()
 
         self.settings_page.saved.connect(self.on_settings_saved)
         self.settings_page.connect_requested.connect(

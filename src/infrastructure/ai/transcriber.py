@@ -6,7 +6,57 @@ después funciona sin conexión. Usa la GPU NVIDIA si está disponible y,
 si falla, la CPU.
 """
 
+import subprocess
 import threading
+
+import imageio_ffmpeg
+import numpy as np
+
+
+SAMPLE_RATE = 16000
+
+
+def load_audio(media_path):
+    """Extraer el audio a 16 kHz mono con FFmpeg.
+
+    faster-whisper decodifica con PyAV, y sus versiones nuevas (15+)
+    rompen con el error "open() got an unexpected keyword argument
+    'metadata_errors'". Usando el FFmpeg que ya trae la app evitamos
+    depender de la versión de PyAV instalada.
+    """
+    command = [
+        imageio_ffmpeg.get_ffmpeg_exe(),
+        "-hide_banner",
+        "-loglevel", "error",
+        "-nostdin",
+        "-i", str(media_path),
+        "-vn",
+        "-ac", "1",
+        "-ar", str(SAMPLE_RATE),
+        "-f", "f32le",
+        "-",
+    ]
+
+    result = subprocess.run(
+        command,
+        capture_output=True,
+        timeout=600,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+
+    if result.returncode != 0:
+        message = result.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(
+            "No se pudo extraer el audio del clip: "
+            + (message[-300:] or "error desconocido")
+        )
+
+    audio = np.frombuffer(result.stdout, dtype=np.float32)
+
+    if audio.size == 0:
+        raise RuntimeError("El clip no tiene pista de audio.")
+
+    return audio
 
 
 class Transcriber:
@@ -59,7 +109,7 @@ class Transcriber:
 
     def _run(self, media_path):
         segments, info = self._model.transcribe(
-            str(media_path),
+            load_audio(media_path),
             language=self.language,
             beam_size=5 if self._device == "cuda" else 1,
             vad_filter=True,
