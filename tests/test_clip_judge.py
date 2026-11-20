@@ -119,7 +119,7 @@ def test_gemini_request_and_404_fallback(monkeypatch):
     judge = GeminiClipJudge("clave", "viejo", retries=0)
     verdict = judge.judge(TRANSCRIPT, 60, 30, 33)
     assert verdict["title"] == "Me caí a la lava"
-    assert judge.model == "gemini-9-flash"
+    assert judge.model == "gemini-flash-lite-latest"
     assert "key=" not in calls[0][1]
 
 
@@ -130,3 +130,38 @@ def test_gemini_bad_key_message(monkeypatch):
     monkeypatch.setattr(clip_judge.urllib.request, "urlopen", fake_urlopen)
     with pytest.raises(ClipJudgeError, match="no es válida"):
         GeminiClipJudge("mala", retries=0).judge(TRANSCRIPT, 60, 30, 33)
+
+
+def test_busy_model_falls_back_to_another(monkeypatch):
+    used = []
+
+    def fake_urlopen(request, timeout):
+        url = request.full_url
+        if url.endswith("pageSize=200"):
+            return _Response(json.dumps({"models": []}).encode())
+        model = url.split("models/")[1].split(":")[0]
+        used.append(model)
+        if model == "gemini-flash-latest":
+            raise _http_error(503, "This model is currently experiencing high demand.")
+        return _Response(json.dumps({"candidates": [{"content": {"parts": [
+            {"text": json.dumps(_verdict())}]}}]}).encode())
+
+    monkeypatch.setattr(clip_judge.urllib.request, "urlopen", fake_urlopen)
+    judge = GeminiClipJudge("clave", retries=0)
+    assert judge.judge(TRANSCRIPT, 60, 30, 33)["keep"]
+    assert used == ["gemini-flash-latest", "gemini-flash-lite-latest"]
+    assert judge.model == "gemini-flash-lite-latest"
+
+
+def test_flash_models_order(monkeypatch):
+    def fake_urlopen(request, timeout):
+        return _Response(json.dumps({"models": [
+            {"name": f"models/{n}", "supportedGenerationMethods": ["generateContent"]}
+            for n in ["gemini-2.5-flash-lite", "gemini-3-flash-preview",
+                      "gemini-2.5-flash", "gemini-3.5-flash", "gemini-2.5-flash-image"]
+        ]}).encode())
+
+    monkeypatch.setattr(clip_judge.urllib.request, "urlopen", fake_urlopen)
+    names = GeminiClipJudge("clave", retries=0)._find_flash_models()
+    assert names[:2] == ["gemini-3.5-flash", "gemini-2.5-flash"]
+    assert "gemini-2.5-flash-image" not in names

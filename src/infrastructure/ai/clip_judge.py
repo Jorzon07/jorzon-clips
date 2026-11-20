@@ -18,6 +18,10 @@ log = get_logger("ai_judge")
 
 API_ROOT = "https://generativelanguage.googleapis.com/v1beta"
 DEFAULT_MODEL = "gemini-flash-latest"
+# Si el modelo elegido está saturado o sin cuota, probar estos.
+FALLBACK_MODELS = ["gemini-flash-lite-latest"]
+# Errores con los que vale la pena probar otro modelo.
+RETRY_OTHER_MODEL = (404, 429, 500, 503)
 
 CATEGORIES = ["humor", "reaccion", "jugada", "fallo", "historia", "ninguno"]
 
@@ -168,21 +172,38 @@ class GeminiClipJudge:
         try:
             return self._request(f"models/{self.model}:generateContent", body)
         except ClipJudgeError as error:
-            if getattr(error, "status", None) != 404:
+            if getattr(error, "status", None) not in RETRY_OTHER_MODEL:
                 raise
-            # El modelo ya no existe: buscar otro "flash" disponible.
-            fallback = self._find_flash_model()
-            if not fallback or fallback == self.model:
-                raise
-            log.warning("Modelo %s no disponible, uso %s", self.model, fallback)
-            self.model = fallback
-            return self._request(f"models/{self.model}:generateContent", body)
+            first_error = error
 
-    def _find_flash_model(self):
+        # Modelo saturado, sin cuota o retirado: probar otros "flash".
+        tried = {self.model}
+        for model in [*FALLBACK_MODELS, *self._find_flash_models()]:
+            if model in tried:
+                continue
+            tried.add(model)
+            try:
+                response = self._request(
+                    f"models/{model}:generateContent", body, retries=0
+                )
+            except ClipJudgeError as error:
+                if getattr(error, "status", None) in RETRY_OTHER_MODEL:
+                    continue
+                raise
+            log.warning(
+                "Modelo %s no disponible (%s), uso %s",
+                self.model, first_error, model,
+            )
+            self.model = model
+            return response
+
+        raise first_error
+
+    def _find_flash_models(self):
         try:
-            data = self._request("models?pageSize=200", None)
+            data = self._request("models?pageSize=200", None, retries=0)
         except ClipJudgeError:
-            return None
+            return []
         names = [
             model["name"].split("/", 1)[-1]
             for model in data.get("models", [])
@@ -190,20 +211,27 @@ class GeminiClipJudge:
         ]
         flash = [
             name for name in names
-            if "flash" in name and "lite" not in name
+            if "flash" in name
             and "image" not in name and "tts" not in name
             and "live" not in name and "audio" not in name
         ]
-        stable = [name for name in flash if "preview" not in name and "exp" not in name]
-        candidates = stable or flash
-        return sorted(candidates)[-1] if candidates else None
+        # Primero los estables y los "flash" completos; los más nuevos antes.
+        return sorted(
+            flash,
+            key=lambda name: (
+                "preview" in name or "exp" in name,
+                "lite" in name,
+                [-ord(ch) for ch in name],
+            ),
+        )
 
-    def _request(self, path, body):
+    def _request(self, path, body, retries=None):
         url = f"{API_ROOT}/{path}"
         data = json.dumps(body).encode("utf-8") if body is not None else None
         last_error = None
+        retries = self.retries if retries is None else retries
 
-        for attempt in range(self.retries + 1):
+        for attempt in range(retries + 1):
             request = urllib.request.Request(
                 url,
                 data=data,
@@ -221,13 +249,13 @@ class GeminiClipJudge:
                 last_error = ClipJudgeError(_friendly(error.code, detail))
                 last_error.status = error.code
                 # Límite de la capa gratuita o servidor ocupado: esperar.
-                if error.code in (429, 500, 503) and attempt < self.retries:
+                if error.code in (429, 500, 503) and attempt < retries:
                     time.sleep(min(60, 10 * (attempt + 1)))
                     continue
                 raise last_error from error
             except (urllib.error.URLError, TimeoutError, OSError) as error:
                 last_error = ClipJudgeError(f"Sin conexión con Gemini: {error}")
-                if attempt < self.retries:
+                if attempt < retries:
                     time.sleep(5 * (attempt + 1))
                     continue
                 raise last_error from error
@@ -259,6 +287,8 @@ def _friendly(code, detail):
         return "La clave de Gemini no es válida."
     if code == 429:
         return "Límite gratuito de Gemini alcanzado; se reintentará más tarde."
+    if code in (500, 503):
+        return "Gemini está saturado ahora mismo; se reintentará con otro modelo."
     if code == 404:
         return f"Modelo de Gemini no encontrado. {detail}".strip()
     return f"Error de Gemini ({code}): {detail[:200]}"

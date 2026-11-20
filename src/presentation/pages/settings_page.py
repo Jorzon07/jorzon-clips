@@ -564,7 +564,14 @@ class SettingsPage(QWidget):
 
             try:
                 used = GeminiClipJudge(key, model, timeout=20, retries=0).test()
-                self._ai_test_done.emit(True, f"Clave correcta. Modelo: {used}")
+                if used == model:
+                    text = f"Clave correcta. Modelo: {used}"
+                else:
+                    text = (
+                        f"Clave correcta. {model} no está disponible ahora; "
+                        f"mientras tanto se usará {used}."
+                    )
+                self._ai_test_done.emit(True, text)
             except Exception as error:
                 self._ai_test_done.emit(False, str(error))
 
