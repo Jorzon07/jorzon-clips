@@ -8,6 +8,49 @@ eventos llegan desde un hilo propio de obsws-python.
 
 import obsws_python as obs
 
+from src.infrastructure.app_logging import get_logger
+
+
+log = get_logger("obs")
+
+# Tipos de fuente que suelen ser una cámara.
+CAMERA_INPUT_KINDS = {
+    "dshow_input",          # Windows: Dispositivo de captura de vídeo
+    "av_capture_input",     # macOS
+    "macos-avcapture",
+    "v4l2_input",           # Linux
+}
+CAMERA_NAME_HINTS = ("cam", "cámara", "camara", "webcam", "facecam")
+
+ALIGN_LEFT = 1
+ALIGN_RIGHT = 2
+ALIGN_TOP = 4
+ALIGN_BOTTOM = 8
+
+
+def _safe(callback):
+    """Evitar que un error en un evento mate el hilo de eventos.
+
+    obsws-python escucha los eventos en un único hilo: si una función
+    lanza una excepción, el hilo termina y no llegan más eventos.
+    """
+    def wrapper(data):
+        try:
+            callback(data)
+        except Exception:
+            log.exception("Error procesando el evento %s", callback.__name__)
+
+    wrapper.__name__ = callback.__name__
+    return wrapper
+
+
+def _aligned_origin(position, size, alignment, low_flag, high_flag):
+    if alignment & low_flag:
+        return position
+    if alignment & high_flag:
+        return position - size
+    return position - size / 2
+
 
 class ObsGateway:
 
@@ -84,11 +127,11 @@ class ObsGateway:
                 on_volume_meters(getattr(data, "inputs", None) or [])
 
         self._events.callback.register([
-            on_replay_buffer_saved,
-            on_record_state_changed,
-            on_replay_buffer_state_changed,
-            on_exit_started,
-            on_input_volume_meters,
+            _safe(on_replay_buffer_saved),
+            _safe(on_record_state_changed),
+            _safe(on_replay_buffer_state_changed),
+            _safe(on_exit_started),
+            _safe(on_input_volume_meters),
         ])
 
         return self.get_version()
@@ -165,6 +208,143 @@ class ObsGateway:
             value for key, value in data.items()
             if key.startswith("mic") and value
         ]
+
+    def event_thread_alive(self):
+        events = self._events
+        worker = getattr(events, "worker", None) if events else None
+        return bool(worker and worker.is_alive())
+
+    # ------------------------------------------------------------------
+    # Posición de la cámara
+    # ------------------------------------------------------------------
+
+    def get_camera_rect(self):
+        """Buscar la cámara en la escena actual.
+
+        Devuelve (x, y, ancho, alto) como fracciones del lienzo (0..1)
+        y el nombre de la fuente, o None si no se encuentra.
+        """
+        video = self._send("GetVideoSettings")
+        canvas_w = float(video.get("baseWidth") or 1920)
+        canvas_h = float(video.get("baseHeight") or 1080)
+
+        scene = self._send("GetCurrentProgramScene")
+        scene_name = (
+            scene.get("currentProgramSceneName")
+            or scene.get("sceneName")
+        )
+
+        found = self._find_camera(scene_name, is_group=False, depth=0)
+
+        if not found:
+            return None
+
+        (x, y, w, h), name = found
+
+        # Recortar a lo que se ve dentro del lienzo.
+        x0, y0 = max(0.0, x), max(0.0, y)
+        x1, y1 = min(canvas_w, x + w), min(canvas_h, y + h)
+
+        if x1 - x0 < 8 or y1 - y0 < 8:
+            return None
+
+        return (
+            (
+                x0 / canvas_w,
+                y0 / canvas_h,
+                (x1 - x0) / canvas_w,
+                (y1 - y0) / canvas_h,
+            ),
+            name,
+        )
+
+    def _scene_items(self, name, is_group):
+        request = "GetGroupSceneItemList" if is_group else "GetSceneItemList"
+        return self._send(request, {"sceneName": name}).get("sceneItems", [])
+
+    def _find_camera(self, scene_name, is_group, depth):
+        """Devolver ((x, y, w, h), nombre) en coordenadas de esta escena."""
+        if not scene_name or depth > 3:
+            return None
+
+        items = self._scene_items(scene_name, is_group)
+
+        # Las fuentes de arriba en OBS tienen el índice más alto.
+        items = sorted(
+            items, key=lambda item: item.get("sceneItemIndex", 0), reverse=True
+        )
+
+        for item in items:
+            if not item.get("sceneItemEnabled", True):
+                continue
+
+            name = item.get("sourceName") or ""
+            kind = item.get("inputKind") or ""
+            transform = item.get("sceneItemTransform") or {}
+
+            is_camera = kind in CAMERA_INPUT_KINDS or (
+                kind and any(hint in name.lower() for hint in CAMERA_NAME_HINTS)
+            )
+
+            if is_camera:
+                return self._item_rect(transform), name
+
+            nested_group = bool(item.get("isGroup"))
+            nested_scene = item.get("sourceType") == "OBS_SOURCE_TYPE_SCENE"
+
+            if nested_group or nested_scene:
+                inner = self._find_camera(name, nested_group, depth + 1)
+
+                if inner:
+                    rect, camera_name = inner
+                    return self._map_child(rect, transform), camera_name
+
+        return None
+
+    @staticmethod
+    def _item_rect(transform):
+        """Rectángulo que ocupa una fuente en su escena (sin rotación)."""
+        alignment = int(transform.get("alignment", 5))
+        bounds_type = transform.get("boundsType", "OBS_BOUNDS_NONE")
+
+        if bounds_type and bounds_type != "OBS_BOUNDS_NONE":
+            w = float(transform.get("boundsWidth") or 0)
+            h = float(transform.get("boundsHeight") or 0)
+        else:
+            w = float(transform.get("width") or 0)
+            h = float(transform.get("height") or 0)
+
+        # Una escala negativa (volteo) da un tamaño negativo.
+        w, h = abs(w), abs(h)
+
+        x = _aligned_origin(
+            float(transform.get("positionX") or 0), w, alignment,
+            ALIGN_LEFT, ALIGN_RIGHT
+        )
+        y = _aligned_origin(
+            float(transform.get("positionY") or 0), h, alignment,
+            ALIGN_TOP, ALIGN_BOTTOM
+        )
+
+        return x, y, w, h
+
+    def _map_child(self, rect, parent_transform):
+        """Pasar un rectángulo de una escena anidada a la escena padre."""
+        x, y, w, h = rect
+
+        crop_left = float(parent_transform.get("cropLeft") or 0)
+        crop_top = float(parent_transform.get("cropTop") or 0)
+        scale_x = abs(float(parent_transform.get("scaleX") or 1))
+        scale_y = abs(float(parent_transform.get("scaleY") or 1))
+
+        px, py, _, _ = self._item_rect(parent_transform)
+
+        return (
+            px + (x - crop_left) * scale_x,
+            py + (y - crop_top) * scale_y,
+            w * scale_x,
+            h * scale_y,
+        )
 
     def start_replay_buffer(self):
         self._send("StartReplayBuffer")

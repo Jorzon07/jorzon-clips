@@ -34,14 +34,26 @@ class AutoClipRepository:
                 )
             """)
 
+            # Columnas añadidas después: crearlas en bases antiguas.
+            existing = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(auto_clips)")
+            }
+            for column in ("camera_rect", "words_json", "short_path"):
+                if column not in existing:
+                    connection.execute(
+                        f"ALTER TABLE auto_clips ADD COLUMN {column} "
+                        "TEXT NOT NULL DEFAULT ''"
+                    )
+
     def create(self, clip: AutoClip) -> AutoClip:
         with get_connection() as connection:
             cursor = connection.execute("""
                 INSERT OR IGNORE INTO auto_clips (
                     recording_path, trigger_start, trigger_end,
-                    audio_score, input_name, is_mic, status
+                    audio_score, input_name, is_mic, status, camera_rect
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 clip.recording_path,
                 clip.trigger_start,
@@ -50,6 +62,7 @@ class AutoClipRepository:
                 clip.input_name,
                 int(clip.is_mic),
                 clip.status,
+                clip.camera_rect,
             ))
 
             if cursor.rowcount == 0:
@@ -64,7 +77,8 @@ class AutoClipRepository:
             connection.execute("""
                 UPDATE auto_clips
                 SET status = ?, score = ?, transcript = ?, reasons = ?,
-                    suggested_start = ?, suggested_end = ?, error = ?
+                    suggested_start = ?, suggested_end = ?, error = ?,
+                    camera_rect = ?, words_json = ?, short_path = ?
                 WHERE id = ?
             """, (
                 clip.status,
@@ -74,6 +88,9 @@ class AutoClipRepository:
                 clip.suggested_start,
                 clip.suggested_end,
                 clip.error,
+                clip.camera_rect,
+                clip.words_json,
+                clip.short_path,
                 clip.id,
             ))
 
@@ -130,4 +147,7 @@ class AutoClipRepository:
             suggested_end=row["suggested_end"],
             error=row["error"],
             created_at=row["created_at"],
+            camera_rect=row["camera_rect"],
+            words_json=row["words_json"],
+            short_path=row["short_path"],
         )

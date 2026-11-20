@@ -6,6 +6,7 @@ from pathlib import Path
 import imageio_ffmpeg
 
 from src.domain.models.export_profile import EXPORT_PROFILES
+from src.domain.services.vertical_layout import stacked_filter, stacked_layout
 
 
 class ClipService:
@@ -128,7 +129,9 @@ class ClipService:
         progress_callback=None,
         cancel_event=None,
         profile_key="horizontal",
-        use_gpu=True
+        use_gpu=True,
+        camera_rect=None,
+        input_size=None
     ):
         cancel_event = cancel_event or threading.Event()
 
@@ -152,7 +155,18 @@ class ClipService:
 
         destination.parent.mkdir(parents=True, exist_ok=True)
 
-        if profile.mode == "vertical_blur":
+        if profile.mode == "vertical_camera":
+            if not camera_rect or not input_size:
+                raise ValueError(
+                    "Falta la posición de la cámara. Configúrala en "
+                    "Configuración > Formato vertical."
+                )
+            layout = stacked_layout(input_size[0], input_size[1], camera_rect)
+            filter_args = [
+                "-filter_complex", stacked_filter(layout),
+                "-map", "[vout]"
+            ]
+        elif profile.mode == "vertical_blur":
             filter_args = [
                 "-filter_complex", self._video_filter(profile),
                 "-map", "[vout]"

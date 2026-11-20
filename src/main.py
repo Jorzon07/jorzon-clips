@@ -58,6 +58,9 @@ from src.infrastructure.database.auto_clip_repository import (
     AutoClipRepository
 )
 from src.presentation.pages.auto_clips_page import AutoClipsPage
+from src.domain.services.vertical_layout import format_rect, parse_rect
+from src.infrastructure.app_logging import get_logger, setup_logging
+import json
 from src.domain.models.marker import Marker
 from src.infrastructure.config.settings_store import SettingsStore
 from src.infrastructure.database.marker_repository import MarkerRepository
@@ -65,6 +68,10 @@ from src.presentation.hotkeys.global_hotkeys import GlobalHotkeys
 from src.presentation.pages.settings_page import SettingsPage
 
 APP_NAME = "Jorzon Clips"
+
+log = get_logger("app")
+
+SHORTS_DIR = Path(__file__).resolve().parents[1] / "data" / "clips" / "shorts"
 
 STYLE = """
 * {
@@ -862,6 +869,9 @@ class JorzonClips(QMainWindow):
             "Vertical 9:16 - Fondo desenfocado",
             "vertical_blur"
         )
+        self.export_format_combo.addItem(
+            "Vertical 9:16 - Cámara arriba", "vertical_camera"
+        )
 
         self.gpu_export_checkbox = QCheckBox(
             "Usar NVIDIA GPU (NVENC)"
@@ -1098,6 +1108,20 @@ class JorzonClips(QMainWindow):
         profile_key = self.export_format_combo.currentData()
         use_gpu = self.gpu_export_checkbox.isChecked()
 
+        camera_rect = parse_rect(self.settings.camera_rect)
+
+        if profile_key == "vertical_camera" and camera_rect is None:
+            QMessageBox.warning(
+                self,
+                "Falta la cámara",
+                "Configura la posición de tu cámara en Configuración > "
+                "Formato vertical (o pulsa \"Detectar en OBS\")."
+            )
+            self.export_progress.setVisible(False)
+            self.cancel_export_button.setEnabled(False)
+            self.pending_clip_source = None
+            return
+
         self.export_format_combo.setEnabled(False)
         self.gpu_export_checkbox.setEnabled(False)
 
@@ -1108,7 +1132,12 @@ class JorzonClips(QMainWindow):
             start_time=start_time,
             end_time=end_time,
             profile_key=profile_key,
-            use_gpu=use_gpu
+            use_gpu=use_gpu,
+            camera_rect=camera_rect,
+            input_size=(
+                self.current_recording.width,
+                self.current_recording.height
+            )
         )
 
         self.export_worker.progress.connect(
@@ -1998,6 +2027,11 @@ class JorzonClips(QMainWindow):
         controller.error.connect(self.on_obs_error)
         controller.highlight_detected.connect(self.on_highlight_detected)
         controller.auto_replay_saved.connect(self.on_auto_replay_saved)
+        controller.camera_detected.connect(self.on_camera_detected)
+        self.settings_page.detect_camera_requested.connect(
+            controller.detect_camera
+        )
+        self.update_camera_preview_image()
 
         worker = self.analysis_worker
         worker.started_clip.connect(self.on_analysis_started)
@@ -2009,6 +2043,7 @@ class JorzonClips(QMainWindow):
         self.auto_clips_page.discard_requested.connect(
             self.set_auto_clip_discarded
         )
+        self.auto_clips_page.short_requested.connect(self.create_short)
 
         controller.configure_auto(self.settings)
         self.refresh_auto_clips()
@@ -2428,6 +2463,7 @@ class JorzonClips(QMainWindow):
                 audio_score=round(info["audio_score"], 1),
                 input_name=info["input_name"],
                 is_mic=bool(info["is_mic"]),
+                camera_rect=self.camera_rect_for_new_clip(info),
             )
         )
 
@@ -2438,7 +2474,7 @@ class JorzonClips(QMainWindow):
         self.refresh_auto_clips()
         self.enqueue_analysis(clip)
 
-    def enqueue_analysis(self, clip):
+    def enqueue_analysis(self, clip, force_export=False, reuse_transcript=False):
         recording = next(
             (rec for rec in self.recordings if rec.path == clip.recording_path),
             None
@@ -2453,7 +2489,7 @@ class JorzonClips(QMainWindow):
 
         settings = self.settings
 
-        self.analysis_worker.enqueue({
+        job = {
             "clip_id": clip.id,
             "path": clip.recording_path,
             "duration": recording.duration,
@@ -2466,7 +2502,31 @@ class JorzonClips(QMainWindow):
             "keep_score": settings.auto_clip_keep_score,
             "model": settings.whisper_model,
             "language": settings.whisper_language,
-        })
+        }
+
+        if reuse_transcript and clip.words_json:
+            try:
+                job["transcript"] = json.loads(clip.words_json)
+            except ValueError:
+                pass
+
+        if settings.short_auto_export or force_export:
+            camera_rect = parse_rect(clip.camera_rect) or parse_rect(
+                settings.camera_rect
+            )
+            job["export"] = {
+                "output": str(
+                    SHORTS_DIR / f"{Path(clip.recording_path).stem}_short.mp4"
+                ),
+                "layout": settings.short_layout,
+                "camera_rect": camera_rect,
+                "subtitles": settings.short_subtitles,
+                "use_gpu": True,
+                "input_size": (recording.width, recording.height),
+                "force": force_export,
+            }
+
+        self.analysis_worker.enqueue(job)
 
         self.update_analysis_queue_label()
 
@@ -2486,14 +2546,37 @@ class JorzonClips(QMainWindow):
         if clip is None:
             return
 
-        clip.status = STATUS_KEPT if result["keep"] else STATUS_DISCARDED
+        # Si pediste el Short a mano, el clip cuenta como bueno.
+        keep = result["keep"] or (result.get("forced") and result.get("short_path"))
+        clip.status = STATUS_KEPT if keep else STATUS_DISCARDED
         clip.score = result["score"]
         clip.transcript = result["transcript"]
         clip.reasons = ", ".join(result["reasons"])
         clip.suggested_start = result["suggested_start"]
         clip.suggested_end = result["suggested_end"]
         clip.error = ""
+        clip.words_json = json.dumps(
+            result.get("transcript_data") or {}, ensure_ascii=False
+        )
+
+        if result.get("short_path"):
+            clip.short_path = result["short_path"]
+            try:
+                self.clip_library_service.register_clip(
+                    path=result["short_path"],
+                    source_recording_path=clip.recording_path,
+                )
+                self.refresh_clips()
+            except Exception as error:
+                log.warning("No se pudo registrar el Short: %s", error)
+
         self.auto_clip_repository.update(clip)
+
+        if result.get("export_error"):
+            self.show_obs_message(
+                f"No se pudo crear el Short: {result['export_error'][:200]}",
+                12000
+            )
 
         self.analysis_device = result.get("device") or self.analysis_device
 
@@ -2615,7 +2698,92 @@ class JorzonClips(QMainWindow):
         self.auto_clip_repository.update(clip)
         self.refresh_auto_clips()
 
+    # ------------------------------------------------------------------
+    # Shorts verticales y cámara
+    # ------------------------------------------------------------------
+
+    def camera_rect_for_new_clip(self, info):
+        """Posición de la cámara para un clip recién guardado."""
+        rect = info.get("camera_rect") if self.settings.camera_auto_detect else None
+
+        if rect:
+            text = format_rect(rect)
+
+            # Recordar la última posición detectada.
+            if text != self.settings.camera_rect:
+                self.update_camera_setting(rect)
+
+            return text
+
+        return self.settings.camera_rect
+
+    def update_camera_setting(self, rect, message=None):
+        from dataclasses import replace
+
+        self.settings = replace(self.settings, camera_rect=format_rect(rect))
+
+        try:
+            self.settings_store.save(self.settings)
+        except OSError as error:
+            log.warning("No se pudo guardar la posición de la cámara: %s", error)
+
+        self.settings_page.load(self.settings)
+        self.settings_page.set_camera_rect(rect, message)
+
+    def on_camera_detected(self, rect, name):
+        if rect:
+            self.update_camera_setting(
+                rect, f"Cámara detectada en OBS: {name}"
+            )
+            self.update_camera_preview_image()
+            self.show_obs_message(f"Cámara detectada: {name}")
+        else:
+            self.settings_page.camera_status_label.setText(
+                "No encontré ninguna cámara en la escena actual de OBS. "
+                "Pon activa la escena del directo y vuelve a probar, o "
+                "ajusta la posición a mano."
+            )
+
+    def update_camera_preview_image(self):
+        """Usar la miniatura de la grabación más reciente como ejemplo."""
+        for recording in self.recordings:
+            if recording.thumbnail_path and Path(recording.thumbnail_path).is_file():
+                self.settings_page.set_preview_image(recording.thumbnail_path)
+                return
+
+    def create_short(self, clip_id):
+        """Crear (o rehacer) el Short de un clip automático."""
+        clip = self.auto_clip_repository.get(clip_id)
+
+        if clip is None:
+            return
+
+        if (
+            self.settings.short_layout == "camara"
+            and not parse_rect(clip.camera_rect)
+            and not parse_rect(self.settings.camera_rect)
+        ):
+            QMessageBox.information(
+                self,
+                "Falta la cámara",
+                "Configura la posición de tu cámara en Configuración > "
+                "Formato vertical. Mientras tanto se usará el fondo "
+                "desenfocado."
+            )
+
+        clip.status = STATUS_PENDING
+        self.auto_clip_repository.update(clip)
+
+        self.enqueue_analysis(
+            clip, force_export=True, reuse_transcript=bool(clip.words_json)
+        )
+        self.refresh_auto_clips()
+        self.show_obs_message("Creando el Short…")
+
 def main():
+
+    setup_logging()
+    log.info("Jorzon Clips iniciado")
 
     app = QApplication(sys.argv)
 

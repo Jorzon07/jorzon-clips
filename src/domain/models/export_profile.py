@@ -2,7 +2,9 @@
 from dataclasses import dataclass
 from typing import Literal
 
-ExportMode = Literal["horizontal", "vertical_crop", "vertical_blur"]
+ExportMode = Literal[
+    "horizontal", "vertical_crop", "vertical_blur", "vertical_camera"
+]
 
 
 @dataclass(frozen=True)
@@ -23,6 +25,12 @@ EXPORT_PROFILES = {
     "vertical_crop": ExportProfile(
         name="Vertical 9:16 - Recorte",
         mode="vertical_crop",
+        width=1080,
+        height=1920
+    ),
+    "vertical_camera": ExportProfile(
+        name="Vertical 9:16 - Cámara arriba",
+        mode="vertical_camera",
         width=1080,
         height=1920
     ),

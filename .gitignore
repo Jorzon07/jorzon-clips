@@ -26,3 +26,4 @@ build/
 # Datos locales (la configuración incluye la contraseña de OBS)
 data/*.db
 data/settings.json
+data/logs/

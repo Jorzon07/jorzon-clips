@@ -1,8 +1,8 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -50,6 +50,7 @@ class AutoClipsPage(QWidget):
 
     open_requested = Signal(int)
     discard_requested = Signal(int, bool)   # (id, descartar)
+    short_requested = Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -91,6 +92,17 @@ class AutoClipsPage(QWidget):
         self.open_button.setObjectName("primary")
         self.open_button.clicked.connect(self._open_selected)
 
+        self.short_button = QPushButton("Crear Short")
+        self.short_button.setObjectName("secondary")
+        self.short_button.setToolTip(
+            "Exportar este clip en vertical 9:16 con subtítulos"
+        )
+        self.short_button.clicked.connect(self._request_short)
+
+        self.play_short_button = QPushButton("Ver Short")
+        self.play_short_button.setObjectName("secondary")
+        self.play_short_button.clicked.connect(self._open_short)
+
         self.discard_button = QPushButton("Descartar")
         self.discard_button.setObjectName("secondary")
         self.discard_button.clicked.connect(self._toggle_discard)
@@ -99,6 +111,8 @@ class AutoClipsPage(QWidget):
         actions.addWidget(self.filter_combo)
         actions.addStretch()
         actions.addWidget(self.open_button)
+        actions.addWidget(self.short_button)
+        actions.addWidget(self.play_short_button)
         actions.addWidget(self.discard_button)
 
         self.list = QListWidget()
@@ -165,7 +179,8 @@ class AutoClipsPage(QWidget):
             score = f"★ {clip.score:.0f}" if clip.score is not None else "★ –"
             status = STATUS_TEXT.get(clip.status, clip.status)
 
-            lines = [f"{score} · {status} · {name}"]
+            short = " · 🎬 Short listo" if clip.short_path and Path(clip.short_path).is_file() else ""
+            lines = [f"{score} · {status}{short} · {name}"]
 
             if clip.suggested_start is not None:
                 lines.append(
@@ -206,6 +221,16 @@ class AutoClipsPage(QWidget):
     def _update_buttons(self):
         clip = self._selected_clip()
         self.open_button.setEnabled(clip is not None)
+        self.short_button.setEnabled(clip is not None)
+        self.play_short_button.setEnabled(
+            clip is not None
+            and bool(clip.short_path)
+            and Path(clip.short_path).is_file()
+        )
+        if clip is not None and clip.short_path:
+            self.short_button.setText("Rehacer Short")
+        else:
+            self.short_button.setText("Crear Short")
         self.discard_button.setEnabled(clip is not None)
 
         if clip is not None and clip.status in (STATUS_DISCARDED, STATUS_ERROR):
@@ -217,6 +242,17 @@ class AutoClipsPage(QWidget):
         clip_id = self.selected_id()
         if clip_id is not None:
             self.open_requested.emit(clip_id)
+
+    def _request_short(self):
+        clip_id = self.selected_id()
+        if clip_id is not None:
+            self.short_requested.emit(clip_id)
+
+    def _open_short(self):
+        clip = self._selected_clip()
+        if clip and clip.short_path and Path(clip.short_path).is_file():
+            # Abre el vídeo con el reproductor de Windows.
+            QDesktopServices.openUrl(QUrl.fromLocalFile(clip.short_path))
 
     def _toggle_discard(self):
         clip = self._selected_clip()

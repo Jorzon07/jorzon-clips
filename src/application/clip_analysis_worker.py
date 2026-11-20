@@ -12,6 +12,11 @@ from dataclasses import asdict
 from PySide6.QtCore import QObject, Signal
 
 from src.domain.services.clip_scoring import analyze_clip
+from src.infrastructure.app_logging import get_logger
+from src.infrastructure.media.shorts_renderer import render_short
+
+
+log = get_logger("analysis")
 
 
 class ClipAnalysisWorker(QObject):
@@ -48,7 +53,11 @@ class ClipAnalysisWorker(QObject):
     def enqueue(self, job):
         """job: dict con clip_id, path, duration, trigger_start,
         trigger_end, audio_score, is_mic, seconds_before,
-        seconds_after, keep_score, model, language."""
+        seconds_after, keep_score, model, language.
+
+        Opcional: "export" (dict con output, layout, camera_rect,
+        subtitles, use_gpu, input_size, force) para crear el Short
+        vertical cuando el clip se conserva (o siempre, con force)."""
         self._jobs.put(job)
 
     def stop(self):
@@ -68,11 +77,17 @@ class ClipAnalysisWorker(QObject):
             clip_id = job["clip_id"]
             self.started_clip.emit(clip_id)
 
+            transcriber = None
+
             try:
-                transcriber = self._get_transcriber(
-                    job["model"], job["language"]
-                )
-                transcript = transcriber.transcribe(job["path"])
+                if job.get("transcript") is not None:
+                    # Ya transcrito antes: solo volver a exportar.
+                    transcript = job["transcript"]
+                else:
+                    transcriber = self._get_transcriber(
+                        job["model"], job["language"]
+                    )
+                    transcript = transcriber.transcribe(job["path"])
 
                 analysis = analyze_clip(
                     transcript,
@@ -87,13 +102,51 @@ class ClipAnalysisWorker(QObject):
                 )
 
             except Exception as error:
+                log.exception("Error analizando el clip %s", clip_id)
                 if not self.isInterruptionRequested():
                     self.failed_clip.emit(clip_id, str(error) or type(error).__name__)
                 continue
 
+            if self.isInterruptionRequested():
+                break
+
+            result = asdict(analysis)
+            result["device"] = getattr(transcriber, "device", None) or ""
+            result["words"] = [
+                word
+                for segment in transcript.get("segments", [])
+                for word in segment.get("words", [])
+            ]
+            result["transcript_data"] = transcript
+            result["short_path"] = ""
+            result["export_error"] = ""
+
+            export = job.get("export")
+            result["forced"] = bool(export and export.get("force"))
+
+            if export and (analysis.keep or export.get("force")):
+                start = export.get("start", analysis.suggested_start)
+                end = export.get("end", analysis.suggested_end)
+
+                try:
+                    path = render_short(
+                        source=job["path"],
+                        output=export["output"],
+                        start=start,
+                        end=end,
+                        input_size=export["input_size"],
+                        layout=export["layout"],
+                        camera_rect=export.get("camera_rect"),
+                        words=result["words"],
+                        subtitles=export.get("subtitles", True),
+                        use_gpu=export.get("use_gpu", True),
+                    )
+                    result["short_path"] = str(path)
+                except Exception as error:
+                    log.exception("Error exportando el Short del clip %s", clip_id)
+                    result["export_error"] = str(error)
+
             if not self.isInterruptionRequested():
-                result = asdict(analysis)
-                result["device"] = getattr(transcriber, "device", None) or ""
                 self.finished_clip.emit(clip_id, result)
 
     def _get_transcriber(self, model, language):

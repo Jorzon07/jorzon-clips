@@ -19,7 +19,7 @@ from typing import Dict, Optional
 # (dB por encima del volumen habitual, nivel mínimo absoluto en dBFS)
 SENSITIVITY_PRESETS = {
     "baja": (12.0, -14.0),
-    "media": (9.0, -18.0),
+    "media": (8.0, -20.0),
     "alta": (6.0, -22.0),
 }
 

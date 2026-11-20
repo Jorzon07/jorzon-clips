@@ -18,7 +18,11 @@ from src.domain.services.highlight_detector import (
     DetectorConfig,
     multiplier_to_db,
 )
+from src.infrastructure.app_logging import get_logger
 from src.infrastructure.obs.obs_gateway import ObsGateway
+
+
+log = get_logger("obs_controller")
 
 
 RECORD_STOPPED = "OBS_WEBSOCKET_OUTPUT_STOPPED"
@@ -35,6 +39,9 @@ AUTO_POST_ROLL_SECONDS = 3
 AUTO_MATCH_SECONDS = 15
 # No reintentar arrancar el Replay Buffer más a menudo que esto.
 AUTO_REPLAY_RETRY_SECONDS = 60
+# Si OBS deja de enviar niveles de audio durante este tiempo, se
+# reconecta: significa que el canal de eventos se ha cortado.
+METERS_WATCHDOG_SECONDS = 20
 
 
 class ObsController(QObject):
@@ -55,6 +62,8 @@ class ObsController(QObject):
     auto_replay_saved = Signal(str, dict)
     # El detector oyó un momento (datos del momento).
     highlight_detected = Signal(dict)
+    # Posición de la cámara: (x, y, w, h) en fracciones o None, y nombre.
+    camera_detected = Signal(object, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -84,6 +93,9 @@ class ObsController(QObject):
         self._mic_inputs = []
         self._pending_auto = None
         self._last_auto_replay_start = 0.0
+        self._last_meter_at = 0.0
+        self._connected_at = 0.0
+        self._meters_seen = False
 
         self._status_timer = QTimer(self)
         self._status_timer.setInterval(STATUS_INTERVAL_MS)
@@ -165,6 +177,8 @@ class ObsController(QObject):
         except Exception as error:
             self._connecting = False
             message = self._describe_connection_error(error)
+            if not silent:
+                log.warning("No se pudo conectar a OBS: %s", error)
 
             if not silent:
                 self.error.emit(message)
@@ -174,6 +188,10 @@ class ObsController(QObject):
 
         self._gateway = gateway
         self._connecting = False
+        self._connected_at = time.time()
+        self._last_meter_at = time.time()
+        self._meters_seen = False
+        log.info("Conectado a OBS %s", version)
 
         self._mic_inputs = gateway.get_mic_inputs()
 
@@ -230,8 +248,9 @@ class ObsController(QObject):
 
         try:
             status = gateway.get_status()
-        except Exception:
+        except Exception as error:
             # OBS se cerró o se perdió la conexión.
+            log.warning("Se perdió la conexión con OBS: %s", error)
             self._disconnect_job()
             self.connection_changed.emit(
                 False, "Se perdió la conexión con OBS."
@@ -243,6 +262,28 @@ class ObsController(QObject):
             status["audio"] = detector.snapshot() if detector else {}
 
         status["auto_enabled"] = self._auto_enabled
+
+        # Vigilante: si dejan de llegar los niveles de audio, el canal
+        # de eventos se ha caído aunque las peticiones funcionen.
+        now = time.time()
+        if (
+            self._auto_enabled
+            and self._meters_seen
+            and now - self._connected_at > METERS_WATCHDOG_SECONDS
+            and now - self._last_meter_at > METERS_WATCHDOG_SECONDS
+        ):
+            log.warning(
+                "OBS no envía niveles de audio desde hace %.0f s "
+                "(hilo de eventos vivo: %s). Reconectando.",
+                now - self._last_meter_at, gateway.event_thread_alive()
+            )
+            self._disconnect_job()
+            self.connection_changed.emit(
+                False, "Reconectando con OBS (se cortaron los eventos)…"
+            )
+            if self._settings is not None:
+                self._connect_job(self._settings, True)
+            return
 
         if (
             self._auto_enabled
@@ -380,6 +421,9 @@ class ObsController(QObject):
         if not levels:
             return
 
+        self._last_meter_at = time.time()
+        self._meters_seen = True
+
         with self._detector_lock:
             detector = self._detector
             if detector is None:
@@ -398,6 +442,12 @@ class ObsController(QObject):
             "peak_excess_db": highlight.peak_excess_db,
         }
 
+        log.info(
+            "Momento detectado: %s +%.1f dB (nivel %.1f dB, %.1f s)",
+            highlight.input_name, highlight.peak_excess_db,
+            highlight.peak_level_db,
+            highlight.ended_at - highlight.started_at,
+        )
         self.highlight_detected.emit(info)
         self._submit(self._auto_save_job, info)
 
@@ -417,22 +467,55 @@ class ObsController(QObject):
             status = gateway.get_status()
 
             if not status["replay_active"]:
+                log.warning("Momento perdido: el Replay Buffer no está activo")
                 self.error.emit(
                     "Se detectó un momento, pero el Replay Buffer de OBS "
                     "no está activo y no se pudo guardar."
                 )
                 return
 
+            camera = None
+            try:
+                found = gateway.get_camera_rect()
+                camera = list(found[0]) if found else None
+            except Exception as error:
+                log.info("No se pudo leer la posición de la cámara: %s", error)
+
             requested_at = time.time()
-            self._pending_auto = dict(info, requested_at=requested_at)
+            self._pending_auto = dict(
+                info, requested_at=requested_at, camera_rect=camera
+            )
             gateway.save_replay_buffer()
+            log.info("Replay Buffer guardado automáticamente")
 
         except Exception as error:
             self._pending_auto = None
+            log.warning("No se pudo guardar el clip automático: %s", error)
             self.error.emit(f"OBS no pudo guardar el clip automático: {error}")
             return
 
         self._wait_for_replay(requested_at)
+
+    def detect_camera(self):
+        """Buscar la cámara en la escena actual de OBS."""
+        if not self._require_connection():
+            return
+
+        def job():
+            try:
+                found = self._gateway.get_camera_rect()
+            except Exception as error:
+                self.error.emit(f"No se pudo leer la escena de OBS: {error}")
+                return
+
+            if found:
+                rect, name = found
+                log.info("Cámara detectada: %s %s", name, rect)
+                self.camera_detected.emit(list(rect), name)
+            else:
+                self.camera_detected.emit(None, "")
+
+        self._submit(job)
 
     def _route_replay(self, path):
         """Enviar el archivo guardado como clip manual o automático."""

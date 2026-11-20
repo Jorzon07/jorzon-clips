@@ -17,7 +17,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src.domain.services.vertical_layout import format_rect, parse_rect
 from src.presentation.hotkeys.global_hotkeys import parse_hotkey
+from src.presentation.widgets.camera_preview import CameraPreview
 
 
 class SettingsPage(QWidget):
@@ -27,6 +29,7 @@ class SettingsPage(QWidget):
     saved = Signal(object)
     connect_requested = Signal(object)
     disconnect_requested = Signal()
+    detect_camera_requested = Signal()
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -204,6 +207,60 @@ class SettingsPage(QWidget):
         auto_form.addRow("Modelo de Whisper", self.whisper_model_combo)
         auto_form.addRow("Fuentes de audio a ignorar", self.ignored_inputs_input)
 
+        # --- Formato vertical (Shorts) -----------------------------------
+        short_card, short_form = self._card(
+            "Formato vertical (Shorts, TikTok, Reels)",
+            "Los clips buenos se exportan solos en 1080x1920 con la cámara "
+            "arriba, el juego abajo y subtítulos grandes. La posición de "
+            "la cámara se lee de tu escena de OBS; si no la encuentra, "
+            "ajústala a mano (en % del vídeo)."
+        )
+
+        self.short_auto_check = QCheckBox(
+            "Crear el Short automáticamente para cada clip bueno"
+        )
+        self.short_subtitles_check = QCheckBox("Añadir subtítulos")
+
+        self.short_layout_combo = QComboBox()
+        self.short_layout_combo.addItem("Cámara arriba y juego abajo", "camara")
+        self.short_layout_combo.addItem(
+            "Vídeo completo con fondo desenfocado", "desenfocado"
+        )
+
+        self.camera_auto_check = QCheckBox(
+            "Leer la posición de la cámara desde OBS en cada clip"
+        )
+
+        self.camera_inputs = []
+        camera_row = QHBoxLayout()
+        for label in ("X", "Y", "Ancho", "Alto"):
+            spin = QSpinBox()
+            spin.setRange(0, 100)
+            spin.setSuffix(" %")
+            spin.setPrefix(f"{label} ")
+            spin.valueChanged.connect(self._update_camera_preview)
+            camera_row.addWidget(spin)
+            self.camera_inputs.append(spin)
+
+        self.detect_camera_button = QPushButton("Detectar en OBS")
+        self.detect_camera_button.setObjectName("secondary")
+        self.detect_camera_button.clicked.connect(self.detect_camera_requested)
+        camera_row.addWidget(self.detect_camera_button)
+
+        self.camera_status_label = QLabel("")
+        self.camera_status_label.setObjectName("muted")
+        self.camera_status_label.setWordWrap(True)
+
+        self.camera_preview = CameraPreview()
+
+        short_form.addRow("", self.short_auto_check)
+        short_form.addRow("", self.short_subtitles_check)
+        short_form.addRow("Diseño", self.short_layout_combo)
+        short_form.addRow("", self.camera_auto_check)
+        short_form.addRow("Cámara", camera_row)
+        short_form.addRow("", self.camera_status_label)
+        short_form.addRow("Vista previa", self.camera_preview)
+
         # --- Atajos globales --------------------------------------------
         hotkeys_card, hotkeys_form = self._card(
             "Atajos de teclado globales",
@@ -237,6 +294,7 @@ class SettingsPage(QWidget):
         layout.addWidget(obs_card)
         layout.addWidget(clips_card)
         layout.addWidget(auto_card)
+        layout.addWidget(short_card)
         layout.addWidget(hotkeys_card)
         layout.addLayout(save_row)
         layout.addStretch()
@@ -295,9 +353,47 @@ class SettingsPage(QWidget):
         self._select_data(self.whisper_model_combo, settings.whisper_model)
         self.ignored_inputs_input.setText(settings.auto_clip_ignored_inputs)
 
+        self.short_auto_check.setChecked(settings.short_auto_export)
+        self.short_subtitles_check.setChecked(settings.short_subtitles)
+        self._select_data(self.short_layout_combo, settings.short_layout)
+        self.camera_auto_check.setChecked(settings.camera_auto_detect)
+        self.set_camera_rect(parse_rect(settings.camera_rect))
+
         self.hotkeys_check.setChecked(settings.hotkeys_enabled)
         self.hotkey_clip_input.setText(settings.hotkey_clip)
         self.hotkey_marker_input.setText(settings.hotkey_marker)
+
+    def _camera_rect_values(self):
+        x, y, w, h = (spin.value() / 100 for spin in self.camera_inputs)
+        return parse_rect(f"{x},{y},{w},{h}")
+
+    def _camera_rect_text(self):
+        rect = self._camera_rect_values()
+        return format_rect(rect) if rect else ""
+
+    def set_camera_rect(self, rect, message=None):
+        for spin, value in zip(self.camera_inputs, rect or (0, 0, 0, 0)):
+            spin.blockSignals(True)
+            spin.setValue(int(round(value * 100)))
+            spin.blockSignals(False)
+
+        if message is not None:
+            self.camera_status_label.setText(message)
+        elif rect is None:
+            self.camera_status_label.setText(
+                "Cámara sin configurar: pulsa \"Detectar en OBS\" con tu "
+                "escena del directo activa."
+            )
+        else:
+            self.camera_status_label.setText("")
+
+        self._update_camera_preview()
+
+    def set_preview_image(self, path):
+        self.camera_preview.set_image(path)
+
+    def _update_camera_preview(self):
+        self.camera_preview.set_rect(self._camera_rect_values())
 
     @staticmethod
     def _select_data(combo, value):
@@ -326,6 +422,11 @@ class SettingsPage(QWidget):
             auto_clip_keep_score=self.keep_score_input.value(),
             whisper_model=self.whisper_model_combo.currentData(),
             auto_clip_ignored_inputs=self.ignored_inputs_input.text().strip(),
+            short_auto_export=self.short_auto_check.isChecked(),
+            short_subtitles=self.short_subtitles_check.isChecked(),
+            short_layout=self.short_layout_combo.currentData(),
+            camera_auto_detect=self.camera_auto_check.isChecked(),
+            camera_rect=self._camera_rect_text(),
             hotkeys_enabled=self.hotkeys_check.isChecked(),
             hotkey_clip=self.hotkey_clip_input.text().strip(),
             hotkey_marker=self.hotkey_marker_input.text().strip(),

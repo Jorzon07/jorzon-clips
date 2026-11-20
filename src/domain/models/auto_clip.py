@@ -30,3 +30,9 @@ class AutoClip:
     suggested_end: Optional[float] = None
     error: str = ""
     created_at: Optional[str] = None
+    # Posición de la cámara al guardar el clip: "x,y,w,h" (fracciones).
+    camera_rect: str = ""
+    # Palabras de Whisper con sus tiempos (JSON), para los subtítulos.
+    words_json: str = ""
+    # Short vertical exportado automáticamente.
+    short_path: str = ""

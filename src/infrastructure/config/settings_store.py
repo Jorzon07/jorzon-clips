@@ -36,6 +36,13 @@ class AppSettings:
     whisper_model: str = "small"              # tiny, base, small, medium
     whisper_language: str = "es"
 
+    # Shorts verticales 1080x1920.
+    short_auto_export: bool = True
+    short_layout: str = "camara"              # camara o desenfocado
+    short_subtitles: bool = True
+    camera_auto_detect: bool = True
+    camera_rect: str = ""                     # "x,y,w,h" en fracciones
+
     # Atajos globales (funcionan aunque estés dentro del juego).
     hotkeys_enabled: bool = True
     hotkey_clip: str = "Ctrl+Alt+C"
