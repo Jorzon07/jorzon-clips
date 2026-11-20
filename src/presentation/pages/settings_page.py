@@ -32,6 +32,7 @@ class SettingsPage(QWidget):
     disconnect_requested = Signal()
     detect_camera_requested = Signal()
     reevaluate_requested = Signal()
+    clear_cache_requested = Signal()
     # Resultado de "Probar clave" (desde un hilo): (correcto, mensaje).
     _ai_test_done = Signal(bool, str)
 
@@ -45,6 +46,7 @@ class SettingsPage(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
 
         scroll = QScrollArea()
+        self._scroll = scroll
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         outer.addWidget(scroll)
@@ -274,6 +276,33 @@ class SettingsPage(QWidget):
         ai_form.addRow("", ai_buttons)
         ai_form.addRow("", self.ai_status_label)
 
+        # --- Limpieza --------------------------------------------------
+        cleanup_card, cleanup_form = self._card(
+            "Limpieza",
+            "Para no llenar el disco: los clips que la IA (o tú) descarta "
+            "se borran del todo: el vídeo del Replay Buffer, su Short y "
+            "la miniatura. Los clips con error no se borran."
+        )
+
+        self.delete_discarded_check = QCheckBox(
+            "Borrar automáticamente los clips descartados"
+        )
+
+        self.clear_cache_button = QPushButton("Vaciar caché")
+        self.clear_cache_button.setObjectName("secondary")
+        self.clear_cache_button.clicked.connect(self.clear_cache_requested)
+
+        self.cache_label = QLabel("")
+        self.cache_label.setObjectName("muted")
+
+        cache_row = QHBoxLayout()
+        cache_row.addWidget(self.clear_cache_button)
+        cache_row.addWidget(self.cache_label)
+        cache_row.addStretch()
+
+        cleanup_form.addRow("", self.delete_discarded_check)
+        cleanup_form.addRow("Archivos temporales", cache_row)
+
         # --- Formato vertical (Shorts) -----------------------------------
         short_card, short_form = self._card(
             "Formato vertical (Shorts, TikTok, Reels)",
@@ -358,11 +387,18 @@ class SettingsPage(QWidget):
         save_row.addWidget(self.save_button)
         save_row.addWidget(self.feedback_label, 1)
 
+        self._sections = {
+            "obs": obs_card, "replay": clips_card, "auto": auto_card,
+            "gemini": ai_card, "camera": short_card,
+        }
+
+        # Primero lo que hace la app sola; luego lo manual.
         layout.addWidget(obs_card)
-        layout.addWidget(clips_card)
         layout.addWidget(auto_card)
         layout.addWidget(ai_card)
         layout.addWidget(short_card)
+        layout.addWidget(cleanup_card)
+        layout.addWidget(clips_card)
         layout.addWidget(hotkeys_card)
         layout.addLayout(save_row)
         layout.addStretch()
@@ -422,6 +458,7 @@ class SettingsPage(QWidget):
         self.ignored_inputs_input.setText(settings.auto_clip_ignored_inputs)
 
         self.ai_enabled_check.setChecked(settings.ai_judge_enabled)
+        self.delete_discarded_check.setChecked(settings.delete_discarded)
         self.gemini_key_input.setText(settings.gemini_api_key)
         self.gemini_model_input.setText(settings.gemini_model)
         self.ai_keep_score_input.setValue(settings.ai_keep_score)
@@ -497,6 +534,7 @@ class SettingsPage(QWidget):
             whisper_model=self.whisper_model_combo.currentData(),
             auto_clip_ignored_inputs=self.ignored_inputs_input.text().strip(),
             ai_judge_enabled=self.ai_enabled_check.isChecked(),
+            delete_discarded=self.delete_discarded_check.isChecked(),
             gemini_api_key=self.gemini_key_input.text().strip(),
             gemini_model=(
                 self.gemini_model_input.text().strip() or "gemini-flash-latest"
@@ -543,6 +581,17 @@ class SettingsPage(QWidget):
         self._settings = settings
         self.saved.emit(settings)
         return True
+
+    def scroll_to(self, key):
+        card = self._sections.get(key)
+        if card is not None:
+            self._scroll.verticalScrollBar().setValue(card.y() - 10)
+
+    def set_cache_size(self, size_bytes):
+        self.cache_label.setText(
+            f"La caché ocupa {size_bytes / 1e6:.1f} MB "
+            "(miniaturas de la línea de tiempo y temporales)."
+        )
 
     def _on_reevaluate_clicked(self):
         if self._on_save_clicked():

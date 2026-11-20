@@ -45,6 +45,7 @@ from src.application.timeline_thumbnail_worker import (
 )
 from src.application.obs_controller import ObsController
 from src.application.clip_analysis_worker import ClipAnalysisWorker
+from src.application.cleanup_service import CleanupService
 from src.domain.models.auto_clip import (
     AutoClip,
     STATUS_ANALYZING,
@@ -58,6 +59,7 @@ from src.infrastructure.database.auto_clip_repository import (
     AutoClipRepository
 )
 from src.presentation.pages.auto_clips_page import AutoClipsPage
+from src.presentation.pages.home_page import HomePage
 from src.domain.services.vertical_layout import format_rect, parse_rect
 from src.infrastructure.app_logging import get_logger, setup_logging
 import json
@@ -198,7 +200,139 @@ QLabel#section_title {
     font-size: 16px;
     font-weight: bold;
 }
+
+QStackedWidget, QStackedWidget > QWidget, QScrollArea,
+QScrollArea > QWidget > QWidget {
+    background-color: #111318;
+}
+
+QListWidget {
+    color: #E6E8EC;
+    outline: none;
+}
+
+QListWidget::item:hover {
+    background-color: #232833;
+}
+
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {
+    background-color: #20242D;
+    color: #F1F1F1;
+    border: 1px solid #383E49;
+    border-radius: 6px;
+    padding: 5px 8px;
+    selection-background-color: #F28C28;
+    selection-color: #171717;
+}
+
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
+    border: 1px solid #F28C28;
+}
+
+QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {
+    color: #6B7180;
+}
+
+QComboBox QAbstractItemView {
+    background-color: #20242D;
+    color: #F1F1F1;
+    selection-background-color: #49321F;
+    selection-color: #FFB15D;
+    border: 1px solid #383E49;
+}
+
+QPushButton:disabled, QPushButton#secondary:disabled,
+QPushButton#primary:disabled {
+    background-color: #1F232B;
+    color: #5D6370;
+    border: 1px solid #2A2F3A;
+}
+
+QPushButton#link {
+    background: transparent;
+    color: #F28C28;
+    border: none;
+    padding: 2px 4px;
+}
+
+QPushButton#link:hover {
+    color: #FFAA4D;
+    text-decoration: underline;
+}
+
+QCheckBox::indicator {
+    width: 15px;
+    height: 15px;
+    border: 1px solid #4A505C;
+    border-radius: 4px;
+    background-color: #20242D;
+}
+
+QCheckBox::indicator:checked {
+    background-color: #F28C28;
+    border: 1px solid #F28C28;
+}
+
+QSlider::groove:horizontal {
+    height: 4px;
+    background: #2A2F3A;
+    border-radius: 2px;
+}
+
+QSlider::handle:horizontal {
+    background: #F28C28;
+    width: 14px;
+    margin: -6px 0;
+    border-radius: 7px;
+}
+
+QSlider::sub-page:horizontal {
+    background: #F28C28;
+    border-radius: 2px;
+}
+
+QScrollBar:vertical {
+    background: #111318;
+    width: 10px;
+    margin: 0;
+}
+
+QScrollBar::handle:vertical {
+    background: #2E333E;
+    border-radius: 5px;
+    min-height: 30px;
+}
+
+QScrollBar:horizontal {
+    background: #111318;
+    height: 10px;
+    margin: 0;
+}
+
+QScrollBar::handle:horizontal {
+    background: #2E333E;
+    border-radius: 5px;
+    min-width: 30px;
+}
+
+QScrollBar::add-line, QScrollBar::sub-line,
+QScrollBar::add-page, QScrollBar::sub-page {
+    background: none;
+    border: none;
+    width: 0;
+    height: 0;
+}
+
+QToolTip {
+    background-color: #20242D;
+    color: #F1F1F1;
+    border: 1px solid #383E49;
+}
 """
+
+
+# Índices de las páginas dentro de self.pages.
+PAGE_HOME, PAGE_RECORDINGS, PAGE_CLIPS, PAGE_EDITOR, PAGE_SETTINGS, PAGE_AUTO = range(6)
 
 
 class StatCard(QFrame):
@@ -252,6 +386,7 @@ class JorzonClips(QMainWindow):
 
         # Clips automáticos y su análisis con Whisper.
         self.auto_clip_repository = AutoClipRepository()
+        self.cleanup_service = CleanupService()
         self.auto_clips = []
         self.analysis_worker = ClipAnalysisWorker(
             lambda model, language: Transcriber(model, language), self
@@ -315,12 +450,12 @@ class JorzonClips(QMainWindow):
         self.pages = QStackedWidget()
 
         navigation = [
-            ("Dashboard", 0),
-            ("Grabaciones", 1),
-            ("Clips destacados", 2),
-            ("Clips automáticos", 5),
-            ("Editor", 3),
-            ("Configuración", 4),
+            ("Inicio", PAGE_HOME),
+            ("Clips automáticos", PAGE_AUTO),
+            ("Mis clips y Shorts", PAGE_CLIPS),
+            ("Grabaciones", PAGE_RECORDINGS),
+            ("Editor", PAGE_EDITOR),
+            ("Configuración", PAGE_SETTINGS),
         ]
 
         self.nav_buttons = []
@@ -399,135 +534,21 @@ class JorzonClips(QMainWindow):
 
         self.setCentralWidget(central)
 
-        self.navigate(0)
+        self.navigate(PAGE_HOME)
 
         self.refresh_recordings()
 
         self.refresh_clips()
 
     def create_dashboard(self):
-
-        page = QWidget()
-        layout = QVBoxLayout(page)
-
-        layout.setContentsMargins(30, 25, 30, 25)
-        layout.setSpacing(20)
-
-        header = QHBoxLayout()
-
-        title_box = QVBoxLayout()
-
-        title = QLabel("Dashboard")
-        title.setObjectName("page_title")
-
-        subtitle = QLabel(
-            "Bienvenido a tu centro de producción de clips."
+        self.home_page = HomePage()
+        self.home_page.import_requested.connect(self.import_recording)
+        self.home_page.clip_open_requested.connect(self.open_auto_clip)
+        self.home_page.show_clips_requested.connect(
+            lambda: self.navigate(PAGE_AUTO)
         )
-        subtitle.setObjectName("muted")
-
-        title_box.addWidget(title)
-        title_box.addWidget(subtitle)
-
-        import_button = QPushButton("+ Importar grabación")
-        import_button.setObjectName("primary")
-        import_button.clicked.connect(self.import_recording)
-
-        header.addLayout(title_box)
-        header.addStretch()
-        header.addWidget(import_button)
-
-        layout.addLayout(header)
-
-        # Statistics
-        stats = QHBoxLayout()
-        stats.setSpacing(15)
-
-        self.recordings_stat = StatCard(
-            "GRABACIONES", "0", "Vídeos importados"
-        )
-
-        self.clips_stat = StatCard(
-            "CLIPS", "0", "Momentos detectados"
-        )
-
-        self.analysis_stat = StatCard(
-            "ANÁLISIS IA", "0", "Análisis completados"
-        )
-
-        stats.addWidget(self.recordings_stat)
-        stats.addWidget(self.clips_stat)
-        stats.addWidget(self.analysis_stat)
-
-        layout.addLayout(stats)
-
-        # Main content
-        content = QHBoxLayout()
-        content.setSpacing(15)
-
-        library_card = QFrame()
-        library_card.setObjectName("card")
-
-        library_layout = QVBoxLayout(library_card)
-
-        section = QLabel("Grabaciones recientes")
-        section.setObjectName("section_title")
-
-        self.recent_list = QListWidget()
-        self.recent_list.setAlternatingRowColors(False)
-        self.recent_list.setIconSize(QSize(120, 68))
-        self.recent_list.setSpacing(5)
-        self.recent_list.itemDoubleClicked.connect(
-            self.play_selected_recording
-        )
-
-        self.empty_label = QLabel(
-            "Todavía no tienes grabaciones.\n"
-            "Importa un vídeo de OBS para comenzar."
-        )
-        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_label.setObjectName("muted")
-
-        library_layout.addWidget(section)
-        library_layout.addWidget(self.empty_label)
-        library_layout.addWidget(self.recent_list)
-
-        self.empty_label.show()
-        self.recent_list.hide()
-
-        ai_card = QFrame()
-        ai_card.setObjectName("card")
-        ai_card.setFixedWidth(280)
-
-        ai_layout = QVBoxLayout(ai_card)
-
-        ai_title = QLabel("Motor de inteligencia artificial")
-        ai_title.setObjectName("section_title")
-
-        ai_description = QLabel(
-            "El motor IA analizará tus directos para encontrar:\n\n"
-            "• Reacciones y momentos emocionantes.\n"
-            "• Gritos, risas y cambios de intensidad.\n"
-            "• Frases interesantes.\n"
-            "• Eventos destacados del gameplay."
-        )
-        ai_description.setWordWrap(True)
-        ai_description.setObjectName("muted")
-
-        ai_status = QLabel("● Motor IA pendiente de configuración")
-        ai_status.setStyleSheet("color: #E9A34F;")
-
-        ai_layout.addWidget(ai_title)
-        ai_layout.addSpacing(10)
-        ai_layout.addWidget(ai_description)
-        ai_layout.addStretch()
-        ai_layout.addWidget(ai_status)
-
-        content.addWidget(library_card, 1)
-        content.addWidget(ai_card)
-
-        layout.addLayout(content, 1)
-
-        return page
+        self.home_page.setup_requested.connect(self.open_setup_section)
+        return self.home_page
 
     def create_recordings_page(self):
 
@@ -535,11 +556,11 @@ class JorzonClips(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(30, 25, 30, 25)
 
-        title = QLabel("Biblioteca de grabaciones")
+        title = QLabel("Grabaciones")
         title.setObjectName("page_title")
 
         description = QLabel(
-            "Administra las grabaciones importadas desde OBS."
+            "Los vídeos que guarda OBS (directos completos y replays). Doble clic para abrir uno en el editor."
         )
         description.setObjectName("muted")
 
@@ -569,11 +590,11 @@ class JorzonClips(QMainWindow):
         layout.setContentsMargins(30, 25, 30, 25)
         layout.setSpacing(15)
 
-        title = QLabel("Biblioteca de clips")
+        title = QLabel("Mis clips y Shorts")
         title.setObjectName("page_title")
 
         description = QLabel(
-            "Todos tus clips exportados, organizados en un solo lugar."
+            "Todo lo que has exportado: los Shorts 9:16 que salen solos y los clips que recortas en el editor."
         )
         description.setObjectName("muted")
 
@@ -631,11 +652,11 @@ class JorzonClips(QMainWindow):
         scroll.setWidget(content)
         page_layout.addWidget(scroll)
 
-        title = QLabel("Reproductor de grabaciones")
+        title = QLabel("Editor")
         title.setObjectName("page_title")
 
         description = QLabel(
-            "Visualiza tus grabaciones antes de comenzar a editarlas."
+            "Ajusta el inicio y el final, elige el formato y exporta."
         )
         description.setObjectName("muted")
 
@@ -947,6 +968,7 @@ class JorzonClips(QMainWindow):
         )
         self.cancel_export_button.setObjectName("secondary")
         self.cancel_export_button.setEnabled(False)
+        self.cancel_export_button.setVisible(False)
         self.cancel_export_button.clicked.connect(
             self.cancel_clip_export
         )
@@ -1099,6 +1121,8 @@ class JorzonClips(QMainWindow):
 
         self.cancel_export_button.setEnabled(True)
 
+        self.cancel_export_button.setVisible(True)
+
         # El reproductor permanece disponible durante la exportación.
         self.play_button.setEnabled(True)
         self.position_slider.setEnabled(True)
@@ -1119,6 +1143,7 @@ class JorzonClips(QMainWindow):
             )
             self.export_progress.setVisible(False)
             self.cancel_export_button.setEnabled(False)
+            self.cancel_export_button.setVisible(False)
             self.pending_clip_source = None
             return
 
@@ -1167,6 +1192,8 @@ class JorzonClips(QMainWindow):
         if self.export_worker and self.export_worker.isRunning():
 
             self.cancel_export_button.setEnabled(False)
+
+            self.cancel_export_button.setVisible(False)
             self.cancel_export_button.setText(
                 "Cancelando..."
             )
@@ -1230,6 +1257,8 @@ class JorzonClips(QMainWindow):
         self.position_slider.setEnabled(True)
 
         self.cancel_export_button.setEnabled(False)
+
+        self.cancel_export_button.setVisible(False)
         self.cancel_export_button.setText(
             "Cancelar exportación"
         )
@@ -1561,33 +1590,9 @@ class JorzonClips(QMainWindow):
    
     def refresh_recordings(self):
 
-        self.recent_list.clear()
         self.library_list.clear()
 
         for recording in self.recordings:
-
-            recent_item = QListWidgetItem(
-                f"▶  {recording.name}\n"
-                f"{recording.resolution} · "
-                f"{recording.duration_formatted}"
-            )
-
-            recent_item.setData(
-                Qt.ItemDataRole.UserRole,
-                recording.path
-            )
-
-            recent_item.setSizeHint(QSize(0, 100))
-
-            if (
-                recording.thumbnail_path
-                and Path(recording.thumbnail_path).is_file()
-            ):
-                recent_item.setIcon(
-                    QIcon(recording.thumbnail_path)
-                )
-
-            self.recent_list.addItem(recent_item)
 
             library_item = QListWidgetItem(
                 f"▶  {recording.name}\n"
@@ -1614,23 +1619,68 @@ class JorzonClips(QMainWindow):
 
             self.library_list.addItem(library_item)
 
-        has_recordings = bool(self.recordings)
-
-        self.empty_label.setVisible(not has_recordings)
-        self.recent_list.setVisible(has_recordings)
-
         self.update_statistics()
 
     def update_statistics(self):
+        """Actualizar los números y la lista de la página de Inicio."""
+        if not hasattr(self, "home_page"):
+            return
 
-        count = len(self.recordings)
+        clips = getattr(self, "auto_clips", [])
+        good = [clip for clip in clips if clip.status == STATUS_KEPT]
+        shorts = sum(
+            1 for clip in good
+            if clip.short_path and Path(clip.short_path).is_file()
+        )
+        queue = sum(
+            1 for clip in clips
+            if clip.status in (STATUS_PENDING, STATUS_ANALYZING)
+        )
+        self.home_page.set_stats(len(good), shorts, queue)
 
-        value_label = self.recordings_stat.findChild(
-            QLabel, "card_value"
+        thumbnails = {rec.path: rec.thumbnail_path for rec in self.recordings}
+        self.home_page.set_recent_clips(good, thumbnails)
+
+    def update_setup_status(self, status=None):
+        """Lista de comprobación de Inicio."""
+        if status is not None:
+            self.last_obs_status = status
+        status = getattr(self, "last_obs_status", {}) or {}
+        settings = self.settings
+        connected = self.obs_controller.connected
+
+        self.home_page.set_status(
+            "obs", connected,
+            "" if connected else "Abre OBS y activa el servidor WebSocket.",
+        )
+        replay = connected and bool(status.get("replay_active"))
+        self.home_page.set_status(
+            "replay", replay,
+            "" if replay else "OBS > Ajustes > Salida > Búfer de repetición.",
+        )
+        self.home_page.set_status(
+            "auto", settings.auto_clip_enabled,
+            f"Sensibilidad {settings.auto_clip_sensitivity}"
+            if settings.auto_clip_enabled else "Desactivada.",
+        )
+        gemini = settings.ai_judge_enabled and bool(settings.gemini_api_key)
+        self.home_page.set_status(
+            "gemini", gemini,
+            f"Nota mínima {settings.ai_keep_score}/100" if gemini
+            else "Sin clave: se usan reglas simples.",
+        )
+        camera = (
+            settings.short_layout != "camara"
+            or bool(parse_rect(settings.camera_rect))
+        )
+        self.home_page.set_status(
+            "camera", camera,
+            "" if camera else "Pulsa \"Detectar en OBS\" en Configuración.",
         )
 
-        if value_label:
-            value_label.setText(str(count))
+    def open_setup_section(self, key):
+        self.navigate(PAGE_SETTINGS)
+        QTimer.singleShot(0, lambda: self.settings_page.scroll_to(key))
 
     def refresh_clips(self):
 
@@ -2062,7 +2112,12 @@ class JorzonClips(QMainWindow):
 
         self.refresh_auto_clips()
 
+        self.auto_clips_page.set_delete_mode(self.settings.delete_discarded)
+        self.purge_discarded_clips()
+
         self.settings_page.saved.connect(self.on_settings_saved)
+        self.settings_page.clear_cache_requested.connect(self.clear_cache)
+        self.settings_page.set_cache_size(self.cleanup_service.cache_size())
         self.settings_page.reevaluate_requested.connect(self.reevaluate_auto_clips)
         self.settings_page.connect_requested.connect(
             lambda settings: controller.connect_to_obs(settings)
@@ -2079,6 +2134,8 @@ class JorzonClips(QMainWindow):
 
         self.update_obs_controls(False)
         self.apply_hotkeys()
+
+        self.update_setup_status()
 
         if self.settings.obs_auto_connect:
             controller.connect_to_obs(self.settings, silent=True)
@@ -2101,6 +2158,9 @@ class JorzonClips(QMainWindow):
 
         self.settings = settings
         self.obs_controller.configure_auto(settings)
+        self.auto_clips_page.set_delete_mode(settings.delete_discarded)
+        self.purge_discarded_clips()
+        self.update_setup_status()
         hotkey_problem = self.apply_hotkeys()
 
         if hotkey_problem:
@@ -2154,6 +2214,9 @@ class JorzonClips(QMainWindow):
 
     def on_obs_connection_changed(self, connected, message):
         self.update_obs_controls(connected)
+        if not connected:
+            self.last_obs_status = {}
+        self.update_setup_status()
         self.settings_page.set_connection_state(connected, message)
 
         if connected:
@@ -2196,6 +2259,7 @@ class JorzonClips(QMainWindow):
             details.append("Clips automáticos activos")
 
         self.obs_detail_label.setText("\n".join(details))
+        self.update_setup_status(status)
         self.update_live_detection(status)
 
         self.replay_button.setVisible(
@@ -2229,7 +2293,7 @@ class JorzonClips(QMainWindow):
 
         # No interrumpir una exportación en curso.
         if self.settings.auto_open_replays and not exporting:
-            self.navigate(3)
+            self.navigate(PAGE_EDITOR)
             self.load_recording(recording)
 
     def on_obs_recording_finished(self, path, started_at):
@@ -2591,6 +2655,14 @@ class JorzonClips(QMainWindow):
 
         self.analysis_device = result.get("device") or self.analysis_device
 
+        if not keep and self.settings.delete_discarded:
+            self.delete_auto_clip_files(clip)
+            self.show_obs_message(
+                f"Clip descartado y borrado ({result['score']:.0f}/100): "
+                f"{clip.title or Path(clip.recording_path).name}", 8000
+            )
+            return
+
         verdict = "bueno" if result["keep"] else "descartado"
         if result.get("judge_error"):
             self.show_obs_message(
@@ -2646,13 +2718,7 @@ class JorzonClips(QMainWindow):
         self.auto_clips_page.set_clips(self.auto_clips, thumbnails)
         self.update_analysis_queue_label()
 
-        analyzed = sum(
-            1 for clip in self.auto_clips
-            if clip.status in (STATUS_KEPT, STATUS_DISCARDED)
-        )
-        value_label = self.analysis_stat.findChild(QLabel, "card_value")
-        if value_label:
-            value_label.setText(str(analyzed))
+        self.update_statistics()
 
     def open_auto_clip(self, clip_id):
         clip = self.auto_clip_repository.get(clip_id)
@@ -2670,7 +2736,7 @@ class JorzonClips(QMainWindow):
             )
             return
 
-        self.navigate(3)
+        self.navigate(PAGE_EDITOR)
 
         already_loaded = (
             self.current_recording is not None
@@ -2699,6 +2765,18 @@ class JorzonClips(QMainWindow):
         if clip is None:
             return
 
+        if discard and self.settings.delete_discarded:
+            answer = QMessageBox.question(
+                self,
+                "Borrar clip",
+                "Se borrará el vídeo de este clip, su Short y su miniatura. "
+                "No se puede deshacer.\n\n¿Borrarlo?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                self.delete_auto_clip_files(clip)
+            return
+
         if discard:
             clip.status = STATUS_DISCARDED
         elif clip.score is not None:
@@ -2714,6 +2792,51 @@ class JorzonClips(QMainWindow):
 
         self.auto_clip_repository.update(clip)
         self.refresh_auto_clips()
+
+    # ------------------------------------------------------------------
+    # Limpieza
+    # ------------------------------------------------------------------
+
+    def _release_player_if_using(self, paths):
+        """Windows no deja borrar un vídeo abierto en el reproductor."""
+        current = self.media_player.source().toLocalFile()
+        if current and any(
+            path and Path(current) == Path(path) for path in paths
+        ):
+            self.media_player.stop()
+            self.media_player.setSource(QUrl())
+            self.invalidate_timeline_thumbnails()
+            self.current_recording = None
+
+    def delete_auto_clip_files(self, clip):
+        self._release_player_if_using([clip.recording_path, clip.short_path])
+        try:
+            self.cleanup_service.delete_auto_clip(clip)
+        except Exception as error:
+            log.exception("No se pudo borrar el clip %s", clip.id)
+            self.show_obs_message(f"No se pudo borrar el clip: {error}", 10000)
+
+        self.recordings = self.recording_service.get_all_recordings()
+        self.refresh_recordings()
+        self.refresh_clips()
+        self.refresh_auto_clips()
+        self.update_statistics()
+
+    def purge_discarded_clips(self):
+        """Borrar los descartados que quedaron de antes."""
+        if not self.settings.delete_discarded:
+            return
+        for clip in self.auto_clip_repository.get_all():
+            if clip.status == STATUS_DISCARDED:
+                self.delete_auto_clip_files(clip)
+
+    def clear_cache(self):
+        self.invalidate_timeline_thumbnails()
+        freed = self.cleanup_service.clear_cache()
+        self.settings_page.set_cache_size(self.cleanup_service.cache_size())
+        self.settings_page.show_feedback(
+            f"Caché vaciada: {freed / 1e6:.1f} MB liberados."
+        )
 
     # ------------------------------------------------------------------
     # Shorts verticales y cámara
@@ -2746,6 +2869,7 @@ class JorzonClips(QMainWindow):
 
         self.settings_page.load(self.settings)
         self.settings_page.set_camera_rect(rect, message)
+        self.update_setup_status()
 
     def on_camera_detected(self, rect, name):
         if rect:

@@ -96,6 +96,10 @@ class AutoClipRepository:
                 clip.id,
             ))
 
+    def delete(self, clip_id):
+        with get_connection() as connection:
+            connection.execute("DELETE FROM auto_clips WHERE id = ?", (clip_id,))
+
     def get(self, clip_id):
         with get_connection() as connection:
             row = connection.execute(

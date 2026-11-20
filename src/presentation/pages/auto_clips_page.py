@@ -57,6 +57,8 @@ class AutoClipsPage(QWidget):
 
         self._clips = []
         self._thumbnails = {}
+        # Con la limpieza activada, "Descartar" borra el clip.
+        self._delete_mode = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(30, 25, 30, 25)
@@ -146,6 +148,10 @@ class AutoClipsPage(QWidget):
         self._clips = list(clips)
         self._thumbnails = thumbnails or {}
         self._render()
+
+    def set_delete_mode(self, enabled):
+        self._delete_mode = bool(enabled)
+        self._update_buttons()
 
     def set_live_status(self, text, active):
         color = "#7BD88F" if active else "#E9A34F"
@@ -238,6 +244,8 @@ class AutoClipsPage(QWidget):
 
         if clip is not None and clip.status in (STATUS_DISCARDED, STATUS_ERROR):
             self.discard_button.setText("Recuperar")
+        elif self._delete_mode:
+            self.discard_button.setText("Borrar")
         else:
             self.discard_button.setText("Descartar")
 

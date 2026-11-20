@@ -43,6 +43,9 @@ class AppSettings:
     ai_keep_score: int = 70
     ai_channel_context: str = ""
 
+    # Limpieza: borrar vídeo, Short y miniatura de los clips descartados.
+    delete_discarded: bool = True
+
     # Shorts verticales 1080x1920.
     short_auto_export: bool = True
     short_layout: str = "camara"              # camara o desenfocado
