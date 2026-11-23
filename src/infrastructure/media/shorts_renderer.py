@@ -17,7 +17,11 @@ from pathlib import Path
 
 import imageio_ffmpeg
 
-from src.domain.services.subtitles import build_ass, word_chunks
+from src.domain.services.subtitles import (
+    build_ass,
+    phrase_chunks,
+    relative_chunks,
+)
 from src.domain.services.vertical_layout import (
     OUT_H,
     blurred_filter,
@@ -59,8 +63,14 @@ def render_short(
     words=None,
     subtitles=True,
     use_gpu=True,
+    chunks=None,
+    karaoke=True,
 ):
-    """Crear el Short. Devuelve la ruta del archivo creado."""
+    """Crear el Short. Devuelve la ruta del archivo creado.
+
+    chunks: frases corregidas a mano (tiempos del archivo, formato de
+    phrase_chunks). Si no se dan, se crean a partir de words.
+    """
     source = Path(source).resolve()
     output = Path(output).resolve()
     duration = float(end) - float(start)
@@ -82,7 +92,12 @@ def render_short(
         stacked = stacked_layout(in_w, in_h, camera_rect) if use_camera else None
 
         subtitles_filter = None
-        chunks = word_chunks(words or [], float(start), float(end)) if subtitles else []
+        if not subtitles:
+            chunks = []
+        else:
+            if chunks is None:
+                chunks = phrase_chunks(words or [], float(start), float(end))
+            chunks = relative_chunks(chunks, float(start), float(end))
 
         if chunks:
             font_path, font_name = _find_font()
@@ -90,7 +105,7 @@ def render_short(
             # tercio inferior.
             center_y = stacked.seam_y if stacked else int(OUT_H * 0.72)
 
-            ass = build_ass(chunks, center_y)
+            ass = build_ass(chunks, center_y, karaoke=karaoke)
             if font_name:
                 ass = ass.replace("Arial Black", font_name, 1)
 

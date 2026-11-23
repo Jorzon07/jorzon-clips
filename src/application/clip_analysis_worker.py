@@ -13,7 +13,11 @@ from PySide6.QtCore import QObject, Signal
 
 from pathlib import Path
 
-from src.domain.services.clip_scoring import analyze_clip, apply_verdict
+from src.domain.services.clip_scoring import (
+    ClipAnalysis,
+    analyze_clip,
+    apply_verdict,
+)
 from src.domain.services.publish import publish_text, safe_filename
 from src.infrastructure.ai.clip_judge import GeminiClipJudge
 from src.infrastructure.app_logging import get_logger
@@ -118,7 +122,13 @@ class ClipAnalysisWorker(QObject):
                 break
 
             judge_error = ""
-            if job.get("verdict"):
+            if job.get("preset"):
+                # Rehacer el Short: se conserva la nota, el recorte y los
+                # textos que ya tenía (sin volver a gastar Gemini).
+                analysis = ClipAnalysis(
+                    transcript=analysis.transcript, **job["preset"]
+                )
+            elif job.get("verdict"):
                 # Ya juzgado por Gemini (momento del directo completo).
                 analysis = apply_verdict(
                     analysis, job["verdict"], transcript, job["duration"],
@@ -169,6 +179,8 @@ class ClipAnalysisWorker(QObject):
                         words=result["words"],
                         subtitles=export.get("subtitles", True),
                         use_gpu=export.get("use_gpu", True),
+                        chunks=export.get("chunks"),
+                        karaoke=export.get("karaoke", True),
                     )
                     result["short_path"] = str(path)
                     # Texto para copiar y pegar al publicar.

@@ -317,8 +317,15 @@ class AutoClipsPage(QWidget):
     def _open_short(self):
         clip = self._selected_clip()
         if clip and clip.short_path and Path(clip.short_path).is_file():
-            # Abre el vídeo con el reproductor de Windows.
-            QDesktopServices.openUrl(QUrl.fromLocalFile(clip.short_path))
+            from src.presentation.dialogs.short_preview import ShortPreviewDialog
+
+            dialog = ShortPreviewDialog(
+                clip.short_path,
+                title=clip.title,
+                text=publish_text(clip.title, clip.description, clip.hashtags),
+                parent=self,
+            )
+            dialog.exec()
 
     def _toggle_discard(self):
         clip = self._selected_clip()

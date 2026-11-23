@@ -387,6 +387,13 @@ class SettingsPage(QWidget):
 
         short_form.addRow("", self.short_auto_check)
         short_form.addRow("", self.short_subtitles_check)
+        self.short_karaoke_check = QCheckBox(
+            "Resaltar la palabra que se dice (estilo karaoke)"
+        )
+        self.short_subtitles_check.toggled.connect(
+            self.short_karaoke_check.setEnabled
+        )
+        short_form.addRow("", self.short_karaoke_check)
         short_form.addRow("Diseño", self.short_layout_combo)
         short_form.addRow("", self.camera_auto_check)
         short_form.addRow("Cámara", camera_row)
@@ -507,6 +514,8 @@ class SettingsPage(QWidget):
 
         self.short_auto_check.setChecked(settings.short_auto_export)
         self.short_subtitles_check.setChecked(settings.short_subtitles)
+        self.short_karaoke_check.setChecked(settings.short_karaoke)
+        self.short_karaoke_check.setEnabled(settings.short_subtitles)
         self._select_data(self.short_layout_combo, settings.short_layout)
         self.camera_auto_check.setChecked(settings.camera_auto_detect)
         self.set_camera_rect(parse_rect(settings.camera_rect))
@@ -587,6 +596,7 @@ class SettingsPage(QWidget):
             ai_channel_context=self.ai_context_input.text().strip(),
             short_auto_export=self.short_auto_check.isChecked(),
             short_subtitles=self.short_subtitles_check.isChecked(),
+            short_karaoke=self.short_karaoke_check.isChecked(),
             short_layout=self.short_layout_combo.currentData(),
             camera_auto_detect=self.camera_auto_check.isChecked(),
             camera_rect=self._camera_rect_text(),

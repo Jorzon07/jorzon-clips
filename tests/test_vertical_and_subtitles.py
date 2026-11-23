@@ -60,3 +60,60 @@ def test_rectangulo_de_obs_con_alineacion_y_escena_anidada():
         "boundsType": "OBS_BOUNDS_NONE",
     })
     assert mapped == (1010, 50, 200, 100)
+
+
+# --- Subtítulos editables y karaoke -------------------------------------
+
+from src.domain.services.subtitles import (  # noqa: E402
+    build_ass as _build_ass,
+    phrase_chunks,
+    relative_chunks,
+    retime_chunk,
+)
+
+WORDS = [
+    {"word": " no", "start": 10.0, "end": 10.3},
+    {"word": " puede", "start": 10.3, "end": 10.7},
+    {"word": " ser", "start": 10.7, "end": 11.0},
+    {"word": " la", "start": 12.5, "end": 12.7},
+    {"word": " lava", "start": 12.7, "end": 13.2},
+]
+
+
+def test_frases_con_tiempos_del_archivo():
+    chunks = phrase_chunks(WORDS, 9.0, 20.0)
+    assert [c["text"] for c in chunks] == ["no puede ser", "la lava"]
+    assert chunks[0]["start"] == 10.0
+    assert [w["text"] for w in chunks[1]["words"]] == ["la", "lava"]
+
+
+def test_corregir_frase_conserva_tiempos():
+    chunk = phrase_chunks(WORDS, 9.0, 20.0)[0]
+    same = retime_chunk(chunk, "no puede ver")
+    assert [w["start"] for w in same["words"]] == [w["start"] for w in chunk["words"]]
+    assert same["words"][2]["text"] == "ver"
+
+    longer = retime_chunk(chunk, "qué no puede ser")
+    assert len(longer["words"]) == 4
+    assert longer["words"][0]["start"] == chunk["start"]
+    assert longer["words"][-1]["end"] == chunk["end"]
+
+    assert retime_chunk(chunk, "   ") is None
+
+
+def test_tiempos_relativos_al_short():
+    chunks = relative_chunks(phrase_chunks(WORDS, 9.0, 20.0), 12.0, 20.0)
+    assert len(chunks) == 1
+    assert chunks[0]["start"] == 0.5
+    assert chunks[0]["words"][0]["start"] == 0.5
+
+
+def test_karaoke_resalta_cada_palabra():
+    chunks = relative_chunks(phrase_chunks(WORDS, 9.0, 20.0), 9.0, 20.0)
+    ass = _build_ass(chunks, 960, karaoke=True)
+    events = [line for line in ass.splitlines() if line.startswith("Dialogue")]
+    assert len(events) == 5
+    assert "\\c&H00E5FF&" in events[1] and "PUEDE" in events[1]
+    # Sin karaoke, una línea por frase.
+    plain = _build_ass(chunks, 960, karaoke=False)
+    assert sum(line.startswith("Dialogue") for line in plain.splitlines()) == 2

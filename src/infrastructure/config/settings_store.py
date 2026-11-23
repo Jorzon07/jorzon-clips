@@ -56,6 +56,8 @@ class AppSettings:
     short_auto_export: bool = True
     short_layout: str = "camara"              # camara o desenfocado
     short_subtitles: bool = True
+    # Pintar en amarillo la palabra que se está diciendo.
+    short_karaoke: bool = True
     camera_auto_detect: bool = True
     camera_rect: str = ""                     # "x,y,w,h" en fracciones
 

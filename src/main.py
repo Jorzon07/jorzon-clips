@@ -12,6 +12,7 @@ from PySide6.QtGui import (
 
 from PySide6.QtCore import Qt, QRect, QSettings, QSize, QUrl, QTimer
 from PySide6.QtWidgets import (
+    QDialog,
     QApplication,
     QFileDialog,
     QFrame,
@@ -50,6 +51,8 @@ from src.application.cleanup_service import CleanupService
 from src.application.vod_analysis_worker import VodAnalysisWorker
 from src.domain.services.vod_moments import live_clip_offsets
 from src.domain.services.taste import build_context
+from src.domain.services.subtitles import phrase_chunks
+from src.presentation.dialogs.subtitle_editor import SubtitleEditorDialog
 from src.infrastructure.database.taste_repository import TasteRepository
 from src.infrastructure.database.vod_repository import (
     VOD_DONE,
@@ -92,9 +95,46 @@ STYLE = """
     font-family: "Segoe UI";
 }
 
-QMainWindow, QWidget#central {
+QMainWindow, QWidget#central, QDialog {
     background-color: #111318;
     color: #F1F1F1;
+}
+
+QTableWidget {
+    background-color: #1B1F28;
+    alternate-background-color: #1F2430;
+    color: #E6E8EC;
+    border: 1px solid #2A2F3A;
+    border-radius: 8px;
+    gridline-color: #2A2F3A;
+    selection-background-color: #49321F;
+    selection-color: #FFB15D;
+}
+
+QHeaderView::section {
+    background-color: #191C23;
+    color: #9298A5;
+    border: none;
+    border-bottom: 1px solid #2A2F3A;
+    padding: 6px;
+}
+
+QSlider::groove:horizontal {
+    height: 4px;
+    background: #2A2F3A;
+    border-radius: 2px;
+}
+
+QSlider::sub-page:horizontal {
+    background: #F28C28;
+    border-radius: 2px;
+}
+
+QSlider::handle:horizontal {
+    background: #F28C28;
+    width: 14px;
+    margin: -5px 0;
+    border-radius: 7px;
 }
 
 QFrame#sidebar {
@@ -2648,7 +2688,7 @@ class JorzonClips(QMainWindow):
         self.enqueue_analysis(clip)
 
     def enqueue_analysis(self, clip, force_export=False, reuse_transcript=False,
-                         verdict=None):
+                         verdict=None, preset=None, chunks=None):
         recording = next(
             (rec for rec in self.recordings if rec.path == clip.recording_path),
             None
@@ -2679,7 +2719,9 @@ class JorzonClips(QMainWindow):
             "input_name": clip.input_name,
         }
 
-        if verdict is not None:
+        if preset is not None:
+            job["preset"] = preset
+        elif verdict is not None:
             job["verdict"] = verdict
             job["verdict_keep_score"] = settings.ai_keep_score
         elif settings.ai_judge_enabled and settings.gemini_api_key.strip():
@@ -2707,6 +2749,8 @@ class JorzonClips(QMainWindow):
                 "layout": settings.short_layout,
                 "camera_rect": camera_rect,
                 "subtitles": settings.short_subtitles,
+                "karaoke": settings.short_karaoke,
+                "chunks": chunks,
                 "use_gpu": True,
                 "input_size": (recording.width, recording.height),
                 "force": force_export,
@@ -3258,14 +3302,87 @@ class JorzonClips(QMainWindow):
                 "desenfocado."
             )
 
+        chunks = None
+        if self.settings.short_subtitles:
+            chunks = self._review_subtitles(clip)
+            if chunks is False:
+                return
+
+        preset = None
+        if clip.score is not None and clip.suggested_start is not None:
+            # Ya juzgado: conservar nota, recorte y textos.
+            preset = {
+                "score": clip.score,
+                "keep": clip.status == STATUS_KEPT,
+                "suggested_start": clip.suggested_start,
+                "suggested_end": clip.suggested_end,
+                "reasons": [clip.reasons] if clip.reasons else [],
+                "title": clip.title,
+                "description": clip.description,
+                "hashtags": clip.hashtags.split(),
+            }
+
         clip.status = STATUS_PENDING
         self.auto_clip_repository.update(clip)
 
         self.enqueue_analysis(
-            clip, force_export=True, reuse_transcript=bool(clip.words_json)
+            clip, force_export=True, reuse_transcript=bool(clip.words_json),
+            preset=preset, chunks=chunks,
         )
         self.refresh_auto_clips()
         self.show_obs_message("Creando el Short…")
+
+    def _review_subtitles(self, clip):
+        """Enseñar los subtítulos para corregirlos antes del Short.
+
+        Devuelve las frases (o None si no hay qué revisar) y False si
+        cancelas.
+        """
+        if not clip.words_json or clip.suggested_start is None:
+            return None
+        try:
+            transcript = json.loads(clip.words_json)
+        except ValueError:
+            return None
+
+        words = [
+            word
+            for segment in transcript.get("segments", [])
+            for word in segment.get("words", [])
+        ]
+        start, end = clip.suggested_start, clip.suggested_end
+        original = phrase_chunks(words, start, end)
+
+        chunks = original
+        if clip.subtitles_json:
+            try:
+                saved = json.loads(clip.subtitles_json)
+            except ValueError:
+                saved = []
+            if saved:
+                # Lo corregido manda; fuera de ese tramo, lo de Whisper.
+                first, last = saved[0]["start"], saved[-1]["end"]
+                chunks = sorted(
+                    saved + [
+                        chunk for chunk in original
+                        if chunk["end"] <= first or chunk["start"] >= last
+                    ],
+                    key=lambda chunk: chunk["start"],
+                )
+
+        if not chunks:
+            return None
+
+        dialog = SubtitleEditorDialog(
+            chunks, start, original=original, title=clip.title, parent=self
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return False
+
+        edited = dialog.chunks()
+        clip.subtitles_json = json.dumps(edited, ensure_ascii=False)
+        self.auto_clip_repository.update(clip)
+        return edited
 
 def main():
 

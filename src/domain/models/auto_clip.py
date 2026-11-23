@@ -43,3 +43,5 @@ class AutoClip:
     hashtags: str = ""          # separados por espacios
     # "bueno" si le diste 👍.
     feedback: str = ""
+    # Subtítulos corregidos a mano (JSON de phrase_chunks), o "".
+    subtitles_json: str = ""
