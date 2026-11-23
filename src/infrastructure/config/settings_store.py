@@ -43,6 +43,12 @@ class AppSettings:
     ai_keep_score: int = 70
     ai_channel_context: str = ""
 
+    # Directo completo: al terminar de grabar, Whisper + Gemini eligen
+    # los mejores momentos de toda la grabación.
+    vod_analysis_enabled: bool = True
+    vod_delete_after: bool = True
+    vod_max_moments: int = 8
+
     # Limpieza: borrar vídeo, Short y miniatura de los clips descartados.
     delete_discarded: bool = True
 

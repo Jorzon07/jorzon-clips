@@ -80,6 +80,11 @@ class AutoClipsPage(QWidget):
         self.live_label.setStyleSheet("color: #E9A34F;")
         self.live_label.setWordWrap(True)
 
+        self.vod_label = QLabel("")
+        self.vod_label.setStyleSheet("color: #8AB4F8;")
+        self.vod_label.setWordWrap(True)
+        self.vod_label.hide()
+
         self.queue_label = QLabel("")
         self.queue_label.setObjectName("muted")
         self.queue_label.setWordWrap(True)
@@ -135,6 +140,7 @@ class AutoClipsPage(QWidget):
         layout.addWidget(title)
         layout.addWidget(description)
         layout.addWidget(self.live_label)
+        layout.addWidget(self.vod_label)
         layout.addWidget(self.queue_label)
         layout.addLayout(actions)
         layout.addWidget(self.empty_label, 1)
@@ -157,6 +163,10 @@ class AutoClipsPage(QWidget):
         color = "#7BD88F" if active else "#E9A34F"
         self.live_label.setStyleSheet(f"color: {color};")
         self.live_label.setText(text)
+
+    def set_vod_status(self, text):
+        self.vod_label.setText(f"🎞 {text}" if text else "")
+        self.vod_label.setVisible(bool(text))
 
     def set_queue_status(self, text):
         self.queue_label.setText(text)

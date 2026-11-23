@@ -1,5 +1,6 @@
 
 import sys
+import threading
 from pathlib import Path
 from src.application.recording_service import RecordingService
 from PySide6.QtGui import (
@@ -46,6 +47,14 @@ from src.application.timeline_thumbnail_worker import (
 from src.application.obs_controller import ObsController
 from src.application.clip_analysis_worker import ClipAnalysisWorker
 from src.application.cleanup_service import CleanupService
+from src.application.vod_analysis_worker import VodAnalysisWorker
+from src.domain.services.vod_moments import live_clip_offsets
+from src.infrastructure.database.vod_repository import (
+    VOD_DONE,
+    VOD_ERROR,
+    VOD_RUNNING,
+    VodRepository,
+)
 from src.domain.models.auto_clip import (
     AutoClip,
     STATUS_ANALYZING,
@@ -74,6 +83,7 @@ APP_NAME = "Jorzon Clips"
 log = get_logger("app")
 
 SHORTS_DIR = Path(__file__).resolve().parents[1] / "data" / "clips" / "shorts"
+VOD_CLIPS_DIR = Path(__file__).resolve().parents[1] / "data" / "clips" / "directo"
 
 STYLE = """
 * {
@@ -388,9 +398,12 @@ class JorzonClips(QMainWindow):
         self.auto_clip_repository = AutoClipRepository()
         self.cleanup_service = CleanupService()
         self.auto_clips = []
-        self.analysis_worker = ClipAnalysisWorker(
-            lambda model, language: Transcriber(model, language), self
-        )
+        # Un solo modelo de Whisper para los clips y el directo completo.
+        self._transcribers = {}
+        self._transcribers_lock = threading.Lock()
+        self.analysis_worker = ClipAnalysisWorker(self.get_transcriber, self)
+        self.vod_worker = VodAnalysisWorker(self.get_transcriber, self)
+        self.vod_repository = VodRepository()
         self.analysis_device = ""
         # Recorte a aplicar cuando el vídeo termine de cargar.
         self.pending_trim = None
@@ -578,7 +591,20 @@ class JorzonClips(QMainWindow):
         layout.addWidget(title)
         layout.addWidget(description)
         layout.addSpacing(15)
-        layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
+        analyze_button = QPushButton("Analizar directo completo")
+        analyze_button.setObjectName("secondary")
+        analyze_button.setToolTip(
+            "Whisper transcribe la grabación entera y Gemini elige los "
+            "mejores momentos"
+        )
+        analyze_button.clicked.connect(self.analyze_selected_recording)
+
+        buttons = QHBoxLayout()
+        buttons.addWidget(button)
+        buttons.addWidget(analyze_button)
+        buttons.addStretch()
+
+        layout.addLayout(buttons)
         layout.addWidget(self.library_list, 1)
 
         return page
@@ -1964,6 +1990,7 @@ class JorzonClips(QMainWindow):
         self.hotkeys.shutdown()
         self.obs_controller.shutdown()
         self.analysis_worker.stop()
+        self.vod_worker.stop()
 
         self.timeline_thumbnail_timer.stop()
 
@@ -2094,6 +2121,14 @@ class JorzonClips(QMainWindow):
         worker.finished_clip.connect(self.on_analysis_finished)
         worker.failed_clip.connect(self.on_analysis_failed)
         worker.start()
+
+        self.vod_worker.progress.connect(self.on_vod_progress)
+        self.vod_worker.finished.connect(self.on_vod_finished)
+        self.vod_worker.failed.connect(self.on_vod_failed)
+        self.vod_worker.start()
+        # Retomar los directos que quedaron sin analizar.
+        for path, started_at in self.vod_repository.get_unfinished():
+            self.start_vod_analysis(path, started_at, quiet=True)
 
         self.auto_clips_page.open_requested.connect(self.open_auto_clip)
         self.auto_clips_page.discard_requested.connect(
@@ -2316,6 +2351,11 @@ class JorzonClips(QMainWindow):
             return
 
         self.handled_obs_paths.add(key)
+
+        if self.settings.vod_analysis_enabled:
+            # El análisis del directo completo importa la grabación solo.
+            self.start_vod_analysis(path, started_at)
+            return
 
         if not self.settings.auto_import_recordings:
             if assigned:
@@ -2554,7 +2594,8 @@ class JorzonClips(QMainWindow):
         self.refresh_auto_clips()
         self.enqueue_analysis(clip)
 
-    def enqueue_analysis(self, clip, force_export=False, reuse_transcript=False):
+    def enqueue_analysis(self, clip, force_export=False, reuse_transcript=False,
+                         verdict=None):
         recording = next(
             (rec for rec in self.recordings if rec.path == clip.recording_path),
             None
@@ -2585,7 +2626,10 @@ class JorzonClips(QMainWindow):
             "input_name": clip.input_name,
         }
 
-        if settings.ai_judge_enabled and settings.gemini_api_key.strip():
+        if verdict is not None:
+            job["verdict"] = verdict
+            job["verdict_keep_score"] = settings.ai_keep_score
+        elif settings.ai_judge_enabled and settings.gemini_api_key.strip():
             job["judge"] = {
                 "api_key": settings.gemini_api_key.strip(),
                 "model": settings.gemini_model.strip(),
@@ -2807,6 +2851,158 @@ class JorzonClips(QMainWindow):
 
         self.auto_clip_repository.update(clip)
         self.refresh_auto_clips()
+
+    # ------------------------------------------------------------------
+    # Directo completo
+    # ------------------------------------------------------------------
+
+    def get_transcriber(self, model, language):
+        with self._transcribers_lock:
+            key = (model, language)
+            if key not in self._transcribers:
+                self._transcribers[key] = Transcriber(model, language)
+            return self._transcribers[key]
+
+    def start_vod_analysis(self, path, started_at=0.0, quiet=False):
+        """Analizar una grabación completa con Whisper + Gemini."""
+        settings = self.settings
+        recording = self.import_obs_file(path)
+
+        if recording is None or not Path(recording.path).is_file():
+            self.vod_repository.set_status(
+                self._normalize_path(path), VOD_ERROR,
+                error="No se encontró la grabación.",
+            )
+            return
+
+        if not settings.gemini_api_key.strip():
+            self.vod_repository.add(recording.path, started_at)
+            self.vod_repository.set_status(
+                recording.path, VOD_ERROR, error="Falta la clave de Gemini."
+            )
+            self.show_obs_message(
+                "Para analizar el directo completo hace falta la clave de "
+                "Gemini (Configuración).", 10000
+            )
+            return
+
+        self.vod_repository.add(recording.path, started_at)
+        self.vod_repository.set_status(recording.path, VOD_RUNNING)
+
+        durations = {rec.path: rec.duration for rec in self.recordings}
+        existing = live_clip_offsets(
+            [c for c in self.auto_clips if c.status != STATUS_DISCARDED],
+            durations, started_at, recording.duration,
+        )
+
+        self.vod_worker.enqueue({
+            "path": recording.path,
+            "duration": recording.duration,
+            "started_at": started_at,
+            "existing": existing,
+            "model": settings.whisper_model,
+            "language": settings.whisper_language,
+            "api_key": settings.gemini_api_key.strip(),
+            "gemini_model": settings.gemini_model.strip(),
+            "context": settings.ai_channel_context,
+            "max_moments": settings.vod_max_moments,
+            "output_dir": str(VOD_CLIPS_DIR),
+            "use_gpu": True,
+        })
+
+        text = f"Directo en cola para analizar: {recording.name}"
+        self.auto_clips_page.set_vod_status(text)
+        if not quiet:
+            self.show_obs_message(text, 8000)
+
+    def on_vod_progress(self, path, text):
+        self.auto_clips_page.set_vod_status(f"{Path(path).name}: {text}")
+
+    def on_vod_finished(self, path, result):
+        moments = result.get("moments", [])
+        created = 0
+
+        for moment in moments:
+            recording = self.import_obs_file(moment["file"])
+            if recording is None:
+                continue
+
+            clip = self.auto_clip_repository.create(
+                AutoClip(
+                    id=None,
+                    recording_path=recording.path,
+                    trigger_start=round(moment["clip_start"], 2),
+                    trigger_end=round(moment["clip_end"], 2),
+                    audio_score=0.0,
+                    input_name="Directo completo",
+                    is_mic=False,
+                    camera_rect=self.settings.camera_rect
+                    if self.settings.camera_auto_detect else "",
+                )
+            )
+            clip.title = moment["title"]
+            clip.words_json = json.dumps(moment["transcript"], ensure_ascii=False)
+            self.auto_clip_repository.update(clip)
+
+            verdict = {
+                key: moment[key]
+                for key in ("score", "keep", "category", "title", "reason")
+            }
+            verdict["start"] = moment["clip_start"]
+            verdict["end"] = moment["clip_end"]
+            self.enqueue_analysis(clip, reuse_transcript=True, verdict=verdict)
+            created += 1
+
+        self.vod_repository.set_status(path, VOD_DONE, moments=created)
+        log.info("Directo analizado: %s, %d clips", Path(path).name, created)
+
+        deleted = ""
+        if self.settings.vod_delete_after and created == len(moments):
+            self._release_player_if_using([path])
+            freed = self.cleanup_service.delete_recording(path)
+            self.recordings = self.recording_service.get_all_recordings()
+            self.refresh_recordings()
+            deleted = f" Grabación completa borrada ({freed / 1e9:.1f} GB)."
+
+        text = (
+            f"Directo analizado: {created} momento(s) elegidos por Gemini."
+            + deleted
+        )
+        self.auto_clips_page.set_vod_status(text)
+        self.show_obs_message(text, 12000)
+        self.refresh_auto_clips()
+
+    def on_vod_failed(self, path, error):
+        self.vod_repository.set_status(path, VOD_ERROR, error=error)
+        text = (
+            f"No se pudo analizar el directo {Path(path).name}: {error[:200]}. "
+            "La grabación no se ha borrado; puedes reintentarlo desde "
+            "Grabaciones."
+        )
+        self.auto_clips_page.set_vod_status(text)
+        self.show_obs_message(text, 15000)
+
+    def analyze_selected_recording(self):
+        item = self.library_list.currentItem()
+        if item is None:
+            QMessageBox.information(
+                self, "Analizar directo",
+                "Selecciona la grabación que quieres analizar."
+            )
+            return
+        path = item.data(Qt.ItemDataRole.UserRole)
+        if self.settings.vod_delete_after:
+            answer = QMessageBox.question(
+                self, "Analizar directo",
+                "Gemini elegirá los mejores momentos y se crearán sus "
+                "clips. Después, la grabación completa se borrará "
+                "(puedes cambiarlo en Configuración).\n\n¿Continuar?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.start_vod_analysis(path, self.vod_repository.get_started_at(path))
+        self.navigate(PAGE_AUTO)
 
     # ------------------------------------------------------------------
     # Limpieza

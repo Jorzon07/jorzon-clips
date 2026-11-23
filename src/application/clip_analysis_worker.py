@@ -115,7 +115,13 @@ class ClipAnalysisWorker(QObject):
                 break
 
             judge_error = ""
-            if job.get("judge"):
+            if job.get("verdict"):
+                # Ya juzgado por Gemini (momento del directo completo).
+                analysis = apply_verdict(
+                    analysis, job["verdict"], transcript, job["duration"],
+                    keep_score=job.get("verdict_keep_score", 0),
+                )
+            elif job.get("judge"):
                 try:
                     analysis = self._judge(job, transcript, analysis)
                 except Exception as error:

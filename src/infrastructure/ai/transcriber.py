@@ -16,7 +16,7 @@ import numpy as np
 SAMPLE_RATE = 16000
 
 
-def load_audio(media_path):
+def load_audio(media_path, start=None, duration=None):
     """Extraer el audio a 16 kHz mono con FFmpeg.
 
     faster-whisper decodifica con PyAV, y sus versiones nuevas (15+)
@@ -29,7 +29,9 @@ def load_audio(media_path):
         "-hide_banner",
         "-loglevel", "error",
         "-nostdin",
+        *(["-ss", f"{float(start):.3f}"] if start else []),
         "-i", str(media_path),
+        *(["-t", f"{float(duration):.3f}"] if duration else []),
         "-vn",
         "-ac", "1",
         "-ar", str(SAMPLE_RATE),
@@ -53,7 +55,7 @@ def load_audio(media_path):
 
     audio = np.frombuffer(result.stdout, dtype=np.float32)
 
-    if audio.size == 0:
+    if audio.size == 0 and start is None:
         raise RuntimeError("El clip no tiene pista de audio.")
 
     return audio
@@ -107,9 +109,58 @@ class Transcriber:
                 self._load("cpu")
                 return self._run(media_path)
 
+    def transcribe_long(self, media_path, duration, chunk_seconds=600,
+                        progress=None, should_stop=None):
+        """Transcribir un vídeo largo por trozos de 10 minutos.
+
+        Cargar 3 horas de audio de golpe ocuparía ~700 MB de memoria.
+        progress(fracción) se llama tras cada trozo.
+        """
+        segments = []
+        language = self.language
+        offset = 0.0
+        duration = float(duration)
+
+        while offset < duration:
+            if should_stop and should_stop():
+                raise InterruptedError("Análisis cancelado.")
+
+            length = min(chunk_seconds, duration - offset)
+            audio = load_audio(media_path, start=offset, duration=length)
+
+            if audio.size:
+                with self._lock:
+                    self._ensure_model()
+                    try:
+                        part = self._run_audio(audio)
+                    except Exception:
+                        if self._device != "cuda":
+                            raise
+                        self._model = None
+                        self._load("cpu")
+                        part = self._run_audio(audio)
+
+                language = part["language"]
+                for segment in part["segments"]:
+                    segment["start"] += offset
+                    segment["end"] += offset
+                    for word in segment["words"]:
+                        word["start"] += offset
+                        word["end"] += offset
+                    segments.append(segment)
+
+            offset += length
+            if progress:
+                progress(min(1.0, offset / duration))
+
+        return {"language": language, "segments": segments}
+
     def _run(self, media_path):
+        return self._run_audio(load_audio(media_path))
+
+    def _run_audio(self, audio):
         segments, info = self._model.transcribe(
-            load_audio(media_path),
+            audio,
             language=self.language,
             beam_size=5 if self._device == "cuda" else 1,
             vad_filter=True,

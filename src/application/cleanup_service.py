@@ -82,6 +82,21 @@ class CleanupService:
         )
         return freed
 
+    def delete_recording(self, path):
+        """Borrar una grabación completa (tras analizarla)."""
+        freed = 0
+        recording = self.recordings.get_by_path(path)
+        if recording is not None:
+            freed += _remove(recording.thumbnail_path)
+            self.recordings.delete(recording.id)
+        freed += _remove(path)
+        with get_connection() as connection:
+            connection.execute(
+                "DELETE FROM markers WHERE recording_path = ?", (path,)
+            )
+        log.info("Grabación completa borrada (%.2f GB): %s", freed / 1e9, Path(path).name)
+        return freed
+
     @staticmethod
     def cache_size():
         return folder_size(CACHE_DIR)

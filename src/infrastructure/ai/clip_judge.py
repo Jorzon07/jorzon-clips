@@ -74,6 +74,119 @@ Transcripción:
 """
 
 
+MOMENTS_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "moments": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "score": {"type": "INTEGER"},
+                    "category": {"type": "STRING", "enum": CATEGORIES},
+                    "title": {"type": "STRING"},
+                    "start": {"type": "NUMBER"},
+                    "end": {"type": "NUMBER"},
+                    "reason": {"type": "STRING"},
+                },
+                "required": ["score", "category", "title", "start", "end", "reason"],
+            },
+        },
+    },
+    "required": ["moments"],
+}
+
+VOD_PROMPT = """Eres editor de clips para TikTok, YouTube Shorts y Reels de un \
+streamer hispanohablante pequeño. Te paso la transcripción completa (con \
+segundos) de un directo de {duration}.
+
+Sobre el canal: {context}
+{existing}
+Elige como máximo {max_moments} momentos que alguien que NO conoce al \
+streamer vería enteros y compartiría. Sé exigente: es mejor devolver 2 \
+buenos que {max_moments} flojos, y puedes devolver una lista vacía. Busca:
+- humor con remate claro, reacciones exageradas o genuinas, jugadas o \
+fallos que se entiendan, historias cortas con final;
+- que se entienda sin contexto previo y enganche en los primeros 2-3 s.
+Descarta la charla normal, la logística, los problemas técnicos y lo que \
+solo entiende quien estaba ahí.
+
+Para cada momento: start y end en segundos del directo (entre 15 y 60 s \
+de duración), empezando justo antes del gancho o del contexto mínimo y \
+terminando tras el remate, sin cortar frases. score 0-100 (60-80 subible, \
+80-100 muy bueno). title: título corto en español para redes (máx. 60 \
+caracteres), fiel a lo que pasa, sin hashtags. reason: una frase.
+
+Transcripción:
+{lines}
+"""
+
+
+def _clock(seconds):
+    seconds = int(seconds)
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02}:{secs:02}" if hours else f"{minutes}:{secs:02}"
+
+
+def build_vod_prompt(transcript, duration, context="", existing=(),
+                     max_moments=8, max_chars=600000):
+    lines = format_transcript(transcript, max_chars=max_chars)
+    existing_text = ""
+    if existing:
+        existing_text = (
+            "\nYa hay clips de estos instantes (no los repitas): "
+            + ", ".join(f"{_clock(t)} ({t:.0f} s)" for t in existing) + "\n"
+        )
+    return VOD_PROMPT.format(
+        duration=_clock(duration),
+        context=context.strip() or "sin información",
+        existing=existing_text,
+        max_moments=max_moments,
+        lines=lines or "(sin voz)",
+    )
+
+
+def parse_moments(text, duration, max_moments=8):
+    """Validar la lista de momentos del modelo."""
+    try:
+        data = json.loads(text)
+        raw = data["moments"] if isinstance(data, dict) else data
+    except (ValueError, KeyError, TypeError) as error:
+        raise ClipJudgeError(f"Respuesta de la IA no válida: {text[:200]}") from error
+
+    moments = []
+    for item in raw:
+        try:
+            start = max(0.0, float(item["start"]))
+            end = min(float(duration), float(item["end"]))
+            moment = {
+                "score": max(0, min(100, int(round(float(item["score"]))))),
+                "keep": True,
+                "category": str(item.get("category") or "ninguno"),
+                "title": str(item.get("title") or "").strip()[:80],
+                "start": start,
+                "end": end,
+                "reason": str(item.get("reason") or "").strip(),
+            }
+        except (KeyError, TypeError, ValueError):
+            continue
+        if end - start < 5:
+            continue
+        # Sin solapes: si dos se pisan, quedarse con el de más nota.
+        clash = next(
+            (m for m in moments if start < m["end"] and end > m["start"]), None
+        )
+        if clash:
+            if clash["score"] >= moment["score"]:
+                continue
+            moments.remove(clash)
+        moments.append(moment)
+
+    moments.sort(key=lambda m: m["score"], reverse=True)
+    return moments[:max_moments]
+
+
 class ClipJudgeError(Exception):
     pass
 
@@ -156,6 +269,23 @@ class GeminiClipJudge:
         }
         response = self._generate(body)
         return parse_verdict(self._response_text(response))
+
+    def pick_moments(self, transcript, duration, context="", existing=(),
+                     max_moments=8):
+        """Elegir los mejores momentos de un directo completo."""
+        prompt = build_vod_prompt(
+            transcript, duration, context, existing, max_moments
+        )
+        body = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0.3,
+                "responseMimeType": "application/json",
+                "responseSchema": MOMENTS_SCHEMA,
+            },
+        }
+        response = self._generate(body)
+        return parse_moments(self._response_text(response), duration, max_moments)
 
     def test(self):
         """Comprobar la clave con una petición mínima. Devuelve el modelo."""

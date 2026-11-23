@@ -276,6 +276,30 @@ class SettingsPage(QWidget):
         ai_form.addRow("", ai_buttons)
         ai_form.addRow("", self.ai_status_label)
 
+        # --- Directo completo ------------------------------------------
+        vod_card, vod_form = self._card(
+            "Directo completo",
+            "Al parar la grabación en OBS, Whisper transcribe el directo "
+            "entero y Gemini elige los mejores momentos con todo el "
+            "contexto: encuentra lo que no subió el volumen. Hay que "
+            "grabar en OBS (además del Replay Buffer). Con 3 horas tarda "
+            "un rato; puedes seguir usando el PC."
+        )
+
+        self.vod_enabled_check = QCheckBox(
+            "Analizar el directo completo al terminar de grabar"
+        )
+        self.vod_delete_check = QCheckBox(
+            "Borrar la grabación completa cuando sus clips estén creados"
+        )
+        self.vod_max_input = QSpinBox()
+        self.vod_max_input.setRange(1, 20)
+        self.vod_max_input.setSuffix(" momentos como máximo")
+
+        vod_form.addRow("", self.vod_enabled_check)
+        vod_form.addRow("", self.vod_delete_check)
+        vod_form.addRow("Por directo", self.vod_max_input)
+
         # --- Limpieza --------------------------------------------------
         cleanup_card, cleanup_form = self._card(
             "Limpieza",
@@ -397,6 +421,7 @@ class SettingsPage(QWidget):
         layout.addWidget(obs_card)
         layout.addWidget(auto_card)
         layout.addWidget(ai_card)
+        layout.addWidget(vod_card)
         layout.addWidget(short_card)
         layout.addWidget(cleanup_card)
         layout.addWidget(clips_card)
@@ -460,6 +485,9 @@ class SettingsPage(QWidget):
 
         self.ai_enabled_check.setChecked(settings.ai_judge_enabled)
         self.delete_discarded_check.setChecked(settings.delete_discarded)
+        self.vod_enabled_check.setChecked(settings.vod_analysis_enabled)
+        self.vod_delete_check.setChecked(settings.vod_delete_after)
+        self.vod_max_input.setValue(settings.vod_max_moments)
         self.gemini_key_input.setText(settings.gemini_api_key)
         self.gemini_model_input.setText(settings.gemini_model)
         self.ai_keep_score_input.setValue(settings.ai_keep_score)
@@ -536,6 +564,9 @@ class SettingsPage(QWidget):
             auto_clip_ignored_inputs=self.ignored_inputs_input.text().strip(),
             ai_judge_enabled=self.ai_enabled_check.isChecked(),
             delete_discarded=self.delete_discarded_check.isChecked(),
+            vod_analysis_enabled=self.vod_enabled_check.isChecked(),
+            vod_delete_after=self.vod_delete_check.isChecked(),
+            vod_max_moments=self.vod_max_input.value(),
             gemini_api_key=self.gemini_key_input.text().strip(),
             gemini_model=(
                 self.gemini_model_input.text().strip() or "gemini-flash-latest"
