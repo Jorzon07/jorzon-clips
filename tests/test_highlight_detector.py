@@ -118,3 +118,34 @@ def test_microfono_casi_siempre_en_silencio():
     assert found == []
     found, _ = run(detector, [(30, quiet), (2, {"Mic/Aux": -10.0}), (10, quiet)], start=100)
     assert len(found) == 1
+
+
+def test_micro_con_poca_ganancia_tambien_dispara():
+    # Hablas a -38 dBFS y gritas a -24: antes no llegaba al mínimo de -20.
+    detector = AudioHighlightDetector()
+    found, _ = run(detector, [
+        (40, {"Mic/Aux": -38.0}),
+        (2.0, {"Mic/Aux": -24.0}),
+        (5, {"Mic/Aux": -38.0}),
+    ])
+    assert len(found) == 1 and found[0].is_mic
+
+
+def test_tras_un_rato_sin_momentos_el_umbral_baja():
+    detector = AudioHighlightDetector(DetectorConfig(drought_seconds=60))
+    # +6 dB sobre lo habitual no basta con sensibilidad media (8 dB)…
+    bump = [(2.0, talking(-22.0)), (8, talking())]
+    found, now = run(detector, [(40, talking())] + bump)
+    assert found == []
+    # …pero tras varios minutos sin momentos, sí.
+    found, now = run(detector, [(200, talking())] + bump, start=now)
+    assert len(found) == 1
+    assert detector.relax_db(now) == 0.0   # se reinicia tras un momento
+
+
+def test_estadisticas_para_el_registro():
+    detector = AudioHighlightDetector()
+    run(detector, [(20, talking()), (1, talking(-12.0))])
+    stats = detector.pop_stats()
+    assert stats["Mic/Aux"][0] > -20 and stats["Mic/Aux"][3] > 0
+    assert detector.pop_stats() == {}

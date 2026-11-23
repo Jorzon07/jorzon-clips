@@ -142,6 +142,7 @@ class HomePage(QWidget):
             ("obs", "Conexión con OBS"),
             ("replay", "Replay Buffer activo"),
             ("auto", "Detección automática"),
+            ("audio", "Audio llegando desde OBS"),
             ("gemini", "Juez de IA (Gemini)"),
             ("camera", "Posición de tu cámara"),
         )):

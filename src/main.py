@@ -1663,6 +1663,12 @@ class JorzonClips(QMainWindow):
             f"Sensibilidad {settings.auto_clip_sensitivity}"
             if settings.auto_clip_enabled else "Desactivada.",
         )
+        audio = connected and bool(status.get("meters_ok"))
+        self.home_page.set_status(
+            "audio", audio,
+            "" if audio else
+            "Aún no llegan niveles de audio de OBS; la app reintenta sola.",
+        )
         gemini = settings.ai_judge_enabled and bool(settings.gemini_api_key)
         self.home_page.set_status(
             "gemini", gemini,
@@ -2484,7 +2490,16 @@ class JorzonClips(QMainWindow):
             "Replay Buffer activo" if status.get("replay_active")
             else "Replay Buffer detenido"
         )
-        levels = " · ".join(parts) if parts else "esperando audio…"
+        if not status.get("meters_ok"):
+            page.set_live_status(
+                "● No llega el audio de OBS: sin él no se detectan momentos. "
+                "La app se reconecta sola; si sigue así, reinicia OBS. "
+                f"{replay}",
+                False,
+            )
+            return
+
+        levels = " · ".join(parts)
 
         page.set_live_status(
             f"● Escuchando: {levels} · {replay}",

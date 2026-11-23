@@ -17,10 +17,13 @@ from typing import Dict, Optional
 
 
 # (dB por encima del volumen habitual, nivel mínimo absoluto en dBFS)
+# El nivel mínimo es bajo a propósito: depende de la ganancia de cada
+# micro (con un micro bajo, un grito puede quedarse en -25 dBFS). Lo que
+# manda es cuánto sube respecto a lo habitual en esa fuente.
 SENSITIVITY_PRESETS = {
-    "baja": (12.0, -14.0),
-    "media": (8.0, -20.0),
-    "alta": (6.0, -22.0),
+    "baja": (12.0, -24.0),
+    "media": (8.0, -32.0),
+    "alta": (6.0, -38.0),
 }
 
 SILENCE_DB = -60.0
@@ -52,6 +55,14 @@ class DetectorConfig:
     cooldown_seconds: float = 25.0
     # Las fuentes que no son micrófono necesitan este extra.
     non_mic_extra_db: float = 3.0
+    # Si pasa este tiempo sin ningún momento, el umbral baja poco a
+    # poco (Gemini descarta después los flojos)…
+    drought_seconds: float = 300.0
+    # …1 dB por cada minuto extra, hasta este máximo.
+    relax_db_per_minute: float = 1.0
+    max_relax_db: float = 4.0
+    # Nunca exigir menos que esto por encima de lo habitual.
+    min_above_db: float = 3.0
 
     @property
     def thresholds(self):
@@ -97,7 +108,11 @@ class AudioHighlightDetector:
         self._inputs: Dict[str, _InputState] = {}
 
         self._active = None            # datos del momento en curso
-        self._last_emitted_at = -1e9
+        self._last_emitted_at = None
+        self._started_at = None
+        self._now = 0.0
+        # Estadísticas por fuente para el registro (se vacían al leerlas).
+        self._stats = {}
 
     # ------------------------------------------------------------------
 
@@ -113,6 +128,9 @@ class AudioHighlightDetector:
         Devuelve un Highlight cuando termina un momento destacado.
         """
         best = None   # (exceso sobre el umbral, nombre, estado, exceso)
+        self._now = now
+        if self._started_at is None:
+            self._started_at = now
 
         for name, level_db in levels_db.items():
             if name.lower() in self.ignored_inputs:
@@ -126,6 +144,10 @@ class AudioHighlightDetector:
                 self._inputs[name] = state
 
             self._update_input(state, now, level_db)
+
+            stats = self._stats.setdefault(name, {"max": SILENCE_DB, "n": 0})
+            stats["max"] = max(stats["max"], state.level)
+            stats["n"] += 1
 
             candidate = self._evaluate(state, now)
 
@@ -172,14 +194,15 @@ class AudioHighlightDetector:
         if now - state.first_seen < config.warmup_seconds:
             return None
 
-        above_db, absolute_db = config.thresholds
-
-        if not state.is_mic:
-            above_db += config.non_mic_extra_db
+        above_db, absolute_db = self._thresholds(state, now)
 
         # Sin volumen habitual (fuente casi siempre en silencio):
         # se usa un valor de referencia prudente.
         baseline = state.baseline if state.baseline is not None else -45.0
+        if state.baseline is None:
+            # Fuente casi siempre callada: sin referencia fiable, pedir
+            # un nivel claramente alto.
+            absolute_db = max(absolute_db, -22.0)
 
         # El nivel suavizado alarga los golpes cortos; exigir también
         # que la lectura actual esté alta evita contar un clic o una tos.
@@ -192,6 +215,28 @@ class AudioHighlightDetector:
 
         return None
 
+    def relax_db(self, now=None):
+        """Cuánto se ha bajado el umbral por llevar rato sin momentos."""
+        config = self.config
+        now = self._now if now is None else now
+        since = self._last_emitted_at if self._last_emitted_at is not None else self._started_at
+        if since is None:
+            return 0.0
+        extra = now - since - config.drought_seconds
+        if extra <= 0:
+            return 0.0
+        return min(config.max_relax_db, config.relax_db_per_minute * extra / 60.0)
+
+    def _thresholds(self, state, now):
+        """(dB por encima de lo habitual, nivel mínimo) para una fuente."""
+        config = self.config
+        above_db, absolute_db = config.thresholds
+        if not state.is_mic:
+            above_db += config.non_mic_extra_db
+        relax = self.relax_db(now)
+        above_db = max(config.min_above_db, above_db - relax)
+        return above_db, absolute_db - relax
+
     def _update_trigger(self, now, best):
         config = self.config
         active = self._active
@@ -200,7 +245,10 @@ class AudioHighlightDetector:
             if best is None:
                 return None
 
-            if now - self._last_emitted_at < config.cooldown_seconds:
+            if (
+                self._last_emitted_at is not None
+                and now - self._last_emitted_at < config.cooldown_seconds
+            ):
                 return None
 
             _, name, state, excess = best
@@ -252,21 +300,36 @@ class AudioHighlightDetector:
 
     def snapshot(self):
         """Estado actual de cada fuente, para mostrarlo en pantalla."""
-        above_db, absolute_db = self.config.thresholds
         result = {}
 
         for name, state in self._inputs.items():
-            extra = 0.0 if state.is_mic else self.config.non_mic_extra_db
+            above_db, absolute_db = self._thresholds(state, self._now)
             baseline = state.baseline if state.baseline is not None else -45.0
             result[name] = {
                 "level": round(state.level, 1),
                 "baseline": round(baseline, 1),
-                "threshold": round(max(baseline + above_db + extra, absolute_db), 1),
+                "threshold": round(max(baseline + above_db, absolute_db), 1),
                 "is_mic": state.is_mic,
             }
 
         return result
 
+    def pop_stats(self):
+        """Resumen desde la última llamada: {fuente: (máximo, habitual,
+        umbral, lecturas)}. Sirve para ver en el registro por qué no
+        salta nada."""
+        snapshot = self.snapshot()
+        result = {}
+        for name, stats in self._stats.items():
+            info = snapshot.get(name, {})
+            result[name] = (
+                round(stats["max"], 1), info.get("baseline"),
+                info.get("threshold"), stats["n"],
+            )
+        self._stats = {}
+        return result
+
     def reset(self):
         self._inputs.clear()
         self._active = None
+        self._stats = {}

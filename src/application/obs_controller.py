@@ -42,6 +42,8 @@ AUTO_REPLAY_RETRY_SECONDS = 60
 # Si OBS deja de enviar niveles de audio durante este tiempo, se
 # reconecta: significa que el canal de eventos se ha cortado.
 METERS_WATCHDOG_SECONDS = 20
+# Cada cuánto se escribe en el registro un resumen del audio.
+STATS_LOG_SECONDS = 60
 
 
 class ObsController(QObject):
@@ -96,6 +98,8 @@ class ObsController(QObject):
         self._last_meter_at = 0.0
         self._connected_at = 0.0
         self._meters_seen = False
+        self._last_stats_log = 0.0
+        self._last_no_meters_retry = 0.0
 
         self._status_timer = QTimer(self)
         self._status_timer.setInterval(STATUS_INTERVAL_MS)
@@ -257,21 +261,53 @@ class ObsController(QObject):
             )
             return
 
+        stats = None
         with self._detector_lock:
             detector = self._detector
             status["audio"] = detector.snapshot() if detector else {}
+            if detector and time.time() - self._last_stats_log >= STATS_LOG_SECONDS:
+                stats = detector.pop_stats()
+                relax = detector.relax_db()
+
+        status["meters_ok"] = (
+            self._meters_seen
+            and time.time() - self._last_meter_at < METERS_WATCHDOG_SECONDS
+        )
+
+        if stats is not None:
+            # Resumen por minuto: si no salen clips, aquí se ve por qué
+            # (el audio no llega, o nunca supera el umbral).
+            self._last_stats_log = time.time()
+            if stats:
+                log.info(
+                    "Audio último minuto%s: %s",
+                    f" (umbral rebajado {relax:.1f} dB)" if relax else "",
+                    "; ".join(
+                        f"{name} máx {peak} dB, habitual {base} dB, "
+                        f"umbral {threshold} dB"
+                        for name, (peak, base, threshold, _) in stats.items()
+                    ),
+                )
+            elif self._auto_enabled:
+                log.warning("Audio último minuto: OBS no envió niveles de audio")
 
         status["auto_enabled"] = self._auto_enabled
 
-        # Vigilante: si dejan de llegar los niveles de audio, el canal
-        # de eventos se ha caído aunque las peticiones funcionen.
+        # Vigilante: si los niveles de audio no llegan (o dejan de
+        # llegar), el canal de eventos está caído aunque las peticiones
+        # funcionen: reconectar. Sin niveles nunca vistos, reintentar
+        # como mucho cada minuto.
         now = time.time()
         if (
             self._auto_enabled
-            and self._meters_seen
             and now - self._connected_at > METERS_WATCHDOG_SECONDS
             and now - self._last_meter_at > METERS_WATCHDOG_SECONDS
+            and (
+                self._meters_seen
+                or now - self._last_no_meters_retry > 60
+            )
         ):
+            self._last_no_meters_retry = now
             log.warning(
                 "OBS no envía niveles de audio desde hace %.0f s "
                 "(hilo de eventos vivo: %s). Reconectando.",

@@ -388,7 +388,8 @@ class SettingsPage(QWidget):
         save_row.addWidget(self.feedback_label, 1)
 
         self._sections = {
-            "obs": obs_card, "replay": clips_card, "auto": auto_card,
+            "obs": obs_card, "audio": obs_card, "replay": clips_card,
+            "auto": auto_card,
             "gemini": ai_card, "camera": short_card,
         }
 
