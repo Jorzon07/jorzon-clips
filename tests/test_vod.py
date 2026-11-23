@@ -52,3 +52,17 @@ def test_live_clip_offsets():
     offsets = live_clip_offsets([clip], {"r.mp4": 60.0}, started, 7200)
     assert offsets == [3590.0]
     assert live_clip_offsets([clip], {"r.mp4": 60.0}, 0, 7200) == []
+
+
+def test_taste_context():
+    from src.domain.services.taste import build_context, format_taste
+    assert format_taste([]) == ""
+    assert build_context("", []) == "sin información"
+    context = build_context("Minecraft", [
+        {"liked": True, "title": "Me caí", "text": "¡noo! " * 100, "ai_score": 80},
+        {"liked": False, "title": "Charla", "text": "abrimos la cola", "ai_score": 75.0},
+    ])
+    assert context.startswith("Minecraft")
+    assert "LE GUSTÓ: «Me caí»" in context and "NO LE GUSTÓ: «Charla»" in context
+    assert "la IA le había puesto 75" in context
+    assert len(context) < 800

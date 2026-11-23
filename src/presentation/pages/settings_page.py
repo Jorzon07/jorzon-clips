@@ -33,6 +33,7 @@ class SettingsPage(QWidget):
     detect_camera_requested = Signal()
     reevaluate_requested = Signal()
     clear_cache_requested = Signal()
+    forget_taste_requested = Signal()
     # Resultado de "Probar clave" (desde un hilo): (correcto, mensaje).
     _ai_test_done = Signal(bool, str)
 
@@ -263,6 +264,16 @@ class SettingsPage(QWidget):
         self.ai_status_label.setWordWrap(True)
         self._ai_test_done.connect(self._on_ai_test_done)
 
+        self.taste_label = QLabel("")
+        self.taste_label.setObjectName("muted")
+        self.taste_label.setWordWrap(True)
+        self.forget_taste_button = QPushButton("Olvidar mis gustos")
+        self.forget_taste_button.setObjectName("secondary")
+        self.forget_taste_button.clicked.connect(self.forget_taste_requested)
+        taste_row = QHBoxLayout()
+        taste_row.addWidget(self.taste_label, 1)
+        taste_row.addWidget(self.forget_taste_button)
+
         ai_buttons = QHBoxLayout()
         ai_buttons.addWidget(self.ai_test_button)
         ai_buttons.addWidget(self.ai_reevaluate_button)
@@ -274,6 +285,7 @@ class SettingsPage(QWidget):
         ai_form.addRow("Nota mínima de la IA", self.ai_keep_score_input)
         ai_form.addRow("Sobre tu canal", self.ai_context_input)
         ai_form.addRow("", ai_buttons)
+        ai_form.addRow("Tus gustos", taste_row)
         ai_form.addRow("", self.ai_status_label)
 
         # --- Directo completo ------------------------------------------
@@ -613,6 +625,19 @@ class SettingsPage(QWidget):
         self._settings = settings
         self.saved.emit(settings)
         return True
+
+    def set_taste_counts(self, liked, disliked):
+        if liked or disliked:
+            self.taste_label.setText(
+                f"La IA tiene en cuenta {liked} clip(s) que te gustaron y "
+                f"{disliked} que borraste. Usa 👍 en Clips automáticos."
+            )
+        else:
+            self.taste_label.setText(
+                "Aún no hay ejemplos. Da 👍 a los clips que te gusten y borra "
+                "los buenos que no te convenzan: la IA aprenderá tu criterio."
+            )
+        self.forget_taste_button.setEnabled(bool(liked or disliked))
 
     def scroll_to(self, key):
         card = self._sections.get(key)

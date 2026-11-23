@@ -38,3 +38,5 @@ class AutoClip:
     short_path: str = ""
     # Título propuesto por la IA para redes.
     title: str = ""
+    # "bueno" si le diste 👍.
+    feedback: str = ""

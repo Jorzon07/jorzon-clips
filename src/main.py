@@ -49,6 +49,8 @@ from src.application.clip_analysis_worker import ClipAnalysisWorker
 from src.application.cleanup_service import CleanupService
 from src.application.vod_analysis_worker import VodAnalysisWorker
 from src.domain.services.vod_moments import live_clip_offsets
+from src.domain.services.taste import build_context
+from src.infrastructure.database.taste_repository import TasteRepository
 from src.infrastructure.database.vod_repository import (
     VOD_DONE,
     VOD_ERROR,
@@ -404,6 +406,7 @@ class JorzonClips(QMainWindow):
         self.analysis_worker = ClipAnalysisWorker(self.get_transcriber, self)
         self.vod_worker = VodAnalysisWorker(self.get_transcriber, self)
         self.vod_repository = VodRepository()
+        self.taste_repository = TasteRepository()
         self.analysis_device = ""
         # Recorte a aplicar cuando el vídeo termine de cargar.
         self.pending_trim = None
@@ -2135,6 +2138,7 @@ class JorzonClips(QMainWindow):
             self.set_auto_clip_discarded
         )
         self.auto_clips_page.short_requested.connect(self.create_short)
+        self.auto_clips_page.like_requested.connect(self.like_auto_clip)
 
         controller.configure_auto(self.settings)
         self.refresh_auto_clips()
@@ -2158,6 +2162,8 @@ class JorzonClips(QMainWindow):
 
         self.settings_page.saved.connect(self.on_settings_saved)
         self.settings_page.clear_cache_requested.connect(self.clear_cache)
+        self.settings_page.forget_taste_requested.connect(self.forget_taste)
+        self.settings_page.set_taste_counts(*self.taste_repository.counts())
         self.settings_page.set_cache_size(self.cleanup_service.cache_size())
         self.settings_page.reevaluate_requested.connect(self.reevaluate_auto_clips)
         self.settings_page.connect_requested.connect(
@@ -2634,7 +2640,7 @@ class JorzonClips(QMainWindow):
                 "api_key": settings.gemini_api_key.strip(),
                 "model": settings.gemini_model.strip(),
                 "keep_score": settings.ai_keep_score,
-                "context": settings.ai_channel_context,
+                "context": self.ai_context(),
             }
 
         if reuse_transcript and clip.words_json:
@@ -2824,6 +2830,14 @@ class JorzonClips(QMainWindow):
         if clip is None:
             return
 
+        if discard and clip.status == STATUS_KEPT and clip.feedback != "bueno":
+            # Era bueno para la IA y tú no lo quieres: aprenderlo. (Si
+            # le diste 👍, lo borras porque ya lo usaste.)
+            self.taste_repository.add(
+                False, clip.title, self._clip_excerpt(clip), clip.score
+            )
+            self.settings_page.set_taste_counts(*self.taste_repository.counts())
+
         if discard and self.settings.delete_discarded:
             answer = QMessageBox.question(
                 self,
@@ -2855,6 +2869,45 @@ class JorzonClips(QMainWindow):
     # ------------------------------------------------------------------
     # Directo completo
     # ------------------------------------------------------------------
+
+    def ai_context(self):
+        """Contexto del canal + ejemplos de tus gustos para Gemini."""
+        return build_context(
+            self.settings.ai_channel_context, self.taste_repository.recent()
+        )
+
+    @staticmethod
+    def _clip_excerpt(clip):
+        """Lo que se dice dentro del recorte (no todo el replay)."""
+        try:
+            data = json.loads(clip.words_json or "{}")
+        except ValueError:
+            data = {}
+        start = clip.suggested_start or 0.0
+        end = clip.suggested_end if clip.suggested_end is not None else 1e9
+        text = " ".join(
+            segment["text"] for segment in data.get("segments", [])
+            if segment["end"] >= start and segment["start"] <= end
+        ).strip()
+        return text or clip.transcript
+
+    def like_auto_clip(self, clip_id):
+        clip = self.auto_clip_repository.get(clip_id)
+        if clip is None or clip.feedback == "bueno":
+            return
+        clip.feedback = "bueno"
+        self.auto_clip_repository.update(clip)
+        self.taste_repository.add(
+            True, clip.title, self._clip_excerpt(clip), clip.score
+        )
+        self.settings_page.set_taste_counts(*self.taste_repository.counts())
+        self.show_obs_message("Anotado: la IA buscará más clips como este.")
+        self.refresh_auto_clips()
+
+    def forget_taste(self):
+        self.taste_repository.clear()
+        self.settings_page.set_taste_counts(0, 0)
+        self.settings_page.show_feedback("Gustos olvidados.")
 
     def get_transcriber(self, model, language):
         with self._transcribers_lock:
@@ -2904,7 +2957,7 @@ class JorzonClips(QMainWindow):
             "language": settings.whisper_language,
             "api_key": settings.gemini_api_key.strip(),
             "gemini_model": settings.gemini_model.strip(),
-            "context": settings.ai_channel_context,
+            "context": self.ai_context(),
             "max_moments": settings.vod_max_moments,
             "output_dir": str(VOD_CLIPS_DIR),
             "use_gpu": True,

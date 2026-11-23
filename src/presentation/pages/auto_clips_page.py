@@ -51,6 +51,7 @@ class AutoClipsPage(QWidget):
     open_requested = Signal(int)
     discard_requested = Signal(int, bool)   # (id, descartar)
     short_requested = Signal(int)
+    like_requested = Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -111,6 +112,14 @@ class AutoClipsPage(QWidget):
         self.play_short_button.setObjectName("secondary")
         self.play_short_button.clicked.connect(self._open_short)
 
+        self.like_button = QPushButton("👍 Me gusta")
+        self.like_button.setObjectName("secondary")
+        self.like_button.setToolTip(
+            "Enseña a la IA qué clips te gustan. Si borras uno bueno, "
+            "aprende que no te gustó."
+        )
+        self.like_button.clicked.connect(self._request_like)
+
         self.discard_button = QPushButton("Descartar")
         self.discard_button.setObjectName("secondary")
         self.discard_button.clicked.connect(self._toggle_discard)
@@ -121,6 +130,7 @@ class AutoClipsPage(QWidget):
         actions.addWidget(self.open_button)
         actions.addWidget(self.short_button)
         actions.addWidget(self.play_short_button)
+        actions.addWidget(self.like_button)
         actions.addWidget(self.discard_button)
 
         self.list = QListWidget()
@@ -197,7 +207,8 @@ class AutoClipsPage(QWidget):
             status = STATUS_TEXT.get(clip.status, clip.status)
 
             short = " · 🎬 Short listo" if clip.short_path and Path(clip.short_path).is_file() else ""
-            lines = [f"{score} · {status}{short} · {name}"]
+            liked = " · 👍" if clip.feedback == "bueno" else ""
+            lines = [f"{score} · {status}{short}{liked} · {name}"]
             if clip.title:
                 lines.insert(0, clip.title)
 
@@ -251,6 +262,11 @@ class AutoClipsPage(QWidget):
         else:
             self.short_button.setText("Crear Short")
         self.discard_button.setEnabled(clip is not None)
+        liked = clip is not None and clip.feedback == "bueno"
+        self.like_button.setEnabled(
+            clip is not None and not liked and clip.status == STATUS_KEPT
+        )
+        self.like_button.setText("👍 Te gusta" if liked else "👍 Me gusta")
 
         if clip is not None and clip.status in (STATUS_DISCARDED, STATUS_ERROR):
             self.discard_button.setText("Recuperar")
@@ -268,6 +284,11 @@ class AutoClipsPage(QWidget):
         clip_id = self.selected_id()
         if clip_id is not None:
             self.short_requested.emit(clip_id)
+
+    def _request_like(self):
+        clip_id = self.selected_id()
+        if clip_id is not None:
+            self.like_requested.emit(clip_id)
 
     def _open_short(self):
         clip = self._selected_clip()
