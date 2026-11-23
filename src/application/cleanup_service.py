@@ -14,12 +14,12 @@ from src.infrastructure.database.auto_clip_repository import AutoClipRepository
 from src.infrastructure.database.clip_repository import ClipRepository
 from src.infrastructure.database.connection import get_connection
 from src.infrastructure.database.recording_repository import RecordingRepository
+from src.infrastructure.paths import DATA_DIR
 
 
 log = get_logger("cleanup")
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-CACHE_DIR = PROJECT_ROOT / "data" / "cache"
+CACHE_DIR = DATA_DIR / "cache"
 
 
 def _remove(path):

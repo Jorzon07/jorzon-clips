@@ -7,14 +7,14 @@ import imageio_ffmpeg
 
 from src.domain.models.export_profile import EXPORT_PROFILES
 from src.domain.services.vertical_layout import stacked_filter, stacked_layout
+from src.infrastructure.paths import DATA_DIR
 
 
 class ClipService:
 
     def __init__(self):
         self.ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
-        root = Path(__file__).resolve().parents[3]
-        self.clips_directory = root / "data" / "clips"
+        self.clips_directory = DATA_DIR / "clips"
         self.clips_directory.mkdir(parents=True, exist_ok=True)
 
         self.process = None

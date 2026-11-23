@@ -3,9 +3,21 @@ import json
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
+from src.infrastructure.app_logging import get_logger
+from src.infrastructure.config.secret_store import default_secret_store
+from src.infrastructure.paths import DATA_DIR
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
-SETTINGS_PATH = PROJECT_ROOT / "data" / "settings.json"
+
+log = get_logger("config")
+
+# Se guardan en el Administrador de credenciales de Windows, no en el
+# JSON (que es texto plano y podría acabar copiado o subido).
+SECRET_FIELDS = ("gemini_api_key", "obs_password")
+
+_DEFAULT = object()
+
+
+SETTINGS_PATH = DATA_DIR / "settings.json"
 
 
 @dataclass
@@ -69,8 +81,9 @@ class AppSettings:
 
 class SettingsStore:
 
-    def __init__(self, path=SETTINGS_PATH):
+    def __init__(self, path=SETTINGS_PATH, secrets=_DEFAULT):
         self.path = Path(path)
+        self.secrets = default_secret_store() if secrets is _DEFAULT else secrets
 
     def load(self) -> AppSettings:
         if not self.path.is_file():
@@ -98,14 +111,54 @@ class SettingsStore:
 
             values[field.name] = value
 
-        return AppSettings(**values)
+        # Claves: las del almacén seguro; si alguna sigue en el JSON
+        # (versión anterior), se mueve al almacén.
+        legacy = False
+        for name in SECRET_FIELDS:
+            if values.get(name):
+                legacy = legacy or self.secrets is not None
+                continue
+            stored = self._read_secret(name)
+            if stored:
+                values[name] = stored
+
+        settings = AppSettings(**values)
+        if legacy:
+            self.save(settings)
+        return settings
+
+    def _read_secret(self, name):
+        if self.secrets is None:
+            return None
+        try:
+            return self.secrets.get(name)
+        except Exception as error:
+            log.warning("No se pudo leer %s del almacén seguro: %s", name, error)
+            return None
+
+    def _store_secret(self, name, value):
+        """True si la clave quedó guardada (y comprobada) en el almacén."""
+        if self.secrets is None:
+            return False
+        try:
+            self.secrets.set(name, value)
+            return (self.secrets.get(name) or "") == value
+        except Exception as error:
+            log.warning("No se pudo guardar %s en el almacén seguro: %s", name, error)
+            return False
 
     def save(self, settings: AppSettings):
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
+        data = asdict(settings)
+        for name in SECRET_FIELDS:
+            # Si el almacén falla, se queda en el JSON para no perderla.
+            if self._store_secret(name, data.get(name) or ""):
+                data[name] = ""
+
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(
-            json.dumps(asdict(settings), indent=2, ensure_ascii=False),
+            json.dumps(data, indent=2, ensure_ascii=False),
             encoding="utf-8"
         )
         temporary.replace(self.path)

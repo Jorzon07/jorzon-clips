@@ -4,14 +4,14 @@ import subprocess
 from pathlib import Path
 
 import imageio_ffmpeg
+from src.infrastructure.paths import DATA_DIR
 
 
 class TimelineThumbnailService:
     def __init__(self):
         self.ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
 
-        root = Path(__file__).resolve().parents[3]
-        self.cache_dir = root / "data" / "cache" / "timeline"
+        self.cache_dir = DATA_DIR / "cache" / "timeline"
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
     def generate(

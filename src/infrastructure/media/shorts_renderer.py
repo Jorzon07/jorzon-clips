@@ -29,12 +29,12 @@ from src.domain.services.vertical_layout import (
     stacked_layout,
 )
 from src.infrastructure.app_logging import get_logger
+from src.infrastructure.paths import DATA_DIR
 
 
 log = get_logger("shorts")
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
-WORK_DIR = PROJECT_ROOT / "data" / "cache" / "shorts"
+WORK_DIR = DATA_DIR / "cache" / "shorts"
 
 # Fuentes gruesas habituales: (archivo, nombre de la fuente).
 FONT_CANDIDATES = [

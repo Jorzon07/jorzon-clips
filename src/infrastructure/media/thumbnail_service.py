@@ -2,12 +2,11 @@
 import subprocess
 import uuid
 
-from pathlib import Path
 import imageio_ffmpeg
+from src.infrastructure.paths import DATA_DIR
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
-THUMBNAIL_DIR = PROJECT_ROOT / "data" / "thumbnails"
+THUMBNAIL_DIR = DATA_DIR / "thumbnails"
 
 
 class ThumbnailService:

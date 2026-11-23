@@ -58,35 +58,42 @@ En el editor, los marcadores aparecen en amarillo en la línea de tiempo. Elige 
 
 Los atajos son globales: funcionan aunque estés dentro del juego. Si otro programa ya usa la combinación, cámbiala en Configuración.
 
-Los ajustes se guardan en `data/settings.json` (incluye la contraseña de OBS, por eso está fuera de git).
+Los ajustes se guardan en `data/settings.json`. La clave de Gemini y la contraseña de OBS van aparte, en el Administrador de credenciales de Windows (aparecen como «JorzonClips/...»).
 
 ## Estructura
 
 ```
 src/
-  main.py                      Ventana principal
-  domain/models/               Grabación, clip, clip automático, marcador, perfiles
-  domain/services/             Detector de momentos por audio y puntuación de clips
-  application/                 Servicios y puente con OBS (obs_controller.py)
+  main.py                      Arranque y ventana principal (lo común)
+  presentation/window/         La ventana, repartida por áreas:
+    home.py                      Inicio y lista «Antes del directo»
+    live.py                      OBS en vivo, atajos y marcadores
+    auto_clips.py                Clips automáticos, Gemini, directo completo y Shorts
+    editor.py                    Editor manual y línea de tiempo
+    library.py                   Grabaciones y «Mis clips»
+    geometry.py                  Tamaño y posición de la ventana
+    style.py, constants.py       Tema oscuro y constantes
+  presentation/pages/          Inicio, Clips automáticos, Configuración
+  presentation/dialogs/        Revisar subtítulos y vista previa del Short
+  domain/models/               Grabación, clip, clip automático, marcador
+  domain/services/             Detector por audio, puntuación, subtítulos, gustos…
+  application/                 Trabajadores en segundo plano y puente con OBS
   infrastructure/
     obs/obs_gateway.py         Conexión obs-websocket
-    ai/transcriber.py          Whisper (faster-whisper)
-    media/                     FFmpeg: exportar, miniaturas, duración
+    ai/                        Whisper (transcriber.py) y Gemini (clip_judge.py)
+    media/                     FFmpeg: recortes, Shorts, miniaturas
     database/                  SQLite (data/jorzon_clips.db)
-    config/settings_store.py   Ajustes de la app
-  presentation/
-    pages/settings_page.py     Página de Configuración
-    hotkeys/global_hotkeys.py  Atajos globales de Windows
-    widgets/timeline_widget.py Línea de tiempo
+    config/                    Ajustes y almacén seguro de claves
+    paths.py                   Carpeta de datos
 data/                          Base de datos, clips, miniaturas y caché (no se versiona)
-tests/                         Pruebas del detector y de la puntuación
+tests/                         Pruebas; tests/ui abre la app con un OBS falso
 ```
 
-Para ejecutar las pruebas: `python -m pytest tests`
+## Pruebas
 
-## Siguientes pasos
+```
+python -m pytest tests              # todas (unos 30 s)
+python -m pytest tests -m "not ui"  # solo las rápidas
+```
 
-1. Repaso de la grabación completa al terminar el directo.
-2. Exportación automática en 9:16 con subtítulos (ya tenemos la transcripción).
-3. Vertical inteligente: webcam arriba y juego abajo usando las posiciones de las fuentes de OBS.
-4. Publicación en YouTube Shorts y TikTok.
+Las pruebas usan una carpeta de datos temporal y no tocan tus ajustes, tus clips ni tus claves.

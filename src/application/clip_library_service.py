@@ -9,6 +9,7 @@ import imageio_ffmpeg
 from src.domain.models.clip import Clip
 from src.infrastructure.media.media_probe import probe_duration
 from src.infrastructure.database.clip_repository import ClipRepository
+from src.infrastructure.paths import DATA_DIR
 
 
 class ClipLibraryService:
@@ -18,11 +19,10 @@ class ClipLibraryService:
         self.repository = ClipRepository()
         self.ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
 
-        project_root = Path(__file__).resolve().parents[2]
 
-        self.clips_directory = project_root / "data" / "clips"
+        self.clips_directory = DATA_DIR / "clips"
         self.thumbnails_directory = (
-            project_root / "data" / "thumbnails" / "clips"
+            DATA_DIR / "thumbnails" / "clips"
         )
 
         self.clips_directory.mkdir(parents=True, exist_ok=True)

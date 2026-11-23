@@ -9,11 +9,10 @@ consola. El archivo rota solo y nunca pasa de unos pocos MB.
 import logging
 import sys
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
+from src.infrastructure.paths import DATA_DIR
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-LOG_DIR = PROJECT_ROOT / "data" / "logs"
+LOG_DIR = DATA_DIR / "logs"
 LOG_PATH = LOG_DIR / "jorzon_clips.log"
 
 
