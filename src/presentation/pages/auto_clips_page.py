@@ -2,7 +2,7 @@
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QIcon
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src.domain.services.publish import publish_text
 from src.domain.models.auto_clip import (
     STATUS_ANALYZING,
     STATUS_DISCARDED,
@@ -120,6 +121,14 @@ class AutoClipsPage(QWidget):
         )
         self.like_button.clicked.connect(self._request_like)
 
+        self.copy_button = QPushButton("Copiar texto")
+        self.copy_button.setObjectName("secondary")
+        self.copy_button.setToolTip(
+            "Copia el título, la descripción y los hashtags para pegarlos "
+            "al publicar"
+        )
+        self.copy_button.clicked.connect(self._copy_text)
+
         self.discard_button = QPushButton("Descartar")
         self.discard_button.setObjectName("secondary")
         self.discard_button.clicked.connect(self._toggle_discard)
@@ -130,6 +139,7 @@ class AutoClipsPage(QWidget):
         actions.addWidget(self.open_button)
         actions.addWidget(self.short_button)
         actions.addWidget(self.play_short_button)
+        actions.addWidget(self.copy_button)
         actions.addWidget(self.like_button)
         actions.addWidget(self.discard_button)
 
@@ -211,6 +221,8 @@ class AutoClipsPage(QWidget):
             lines = [f"{score} · {status}{short}{liked} · {name}"]
             if clip.title:
                 lines.insert(0, clip.title)
+            if clip.hashtags:
+                lines.insert(1, clip.hashtags)
 
             if clip.suggested_start is not None:
                 lines.append(
@@ -229,7 +241,7 @@ class AutoClipsPage(QWidget):
 
             item = QListWidgetItem("\n".join(lines))
             item.setData(Qt.ItemDataRole.UserRole, clip.id)
-            item.setSizeHint(QSize(0, 110 if clip.title else 90))
+            item.setSizeHint(QSize(0, 90 + 18 * bool(clip.title) + 18 * bool(clip.hashtags)))
 
             thumbnail = self._thumbnails.get(clip.recording_path)
             if thumbnail and Path(thumbnail).is_file():
@@ -262,6 +274,7 @@ class AutoClipsPage(QWidget):
         else:
             self.short_button.setText("Crear Short")
         self.discard_button.setEnabled(clip is not None)
+        self.copy_button.setEnabled(clip is not None and bool(clip.title))
         liked = clip is not None and clip.feedback == "bueno"
         self.like_button.setEnabled(
             clip is not None and not liked and clip.status == STATUS_KEPT
@@ -284,6 +297,17 @@ class AutoClipsPage(QWidget):
         clip_id = self.selected_id()
         if clip_id is not None:
             self.short_requested.emit(clip_id)
+
+    def _copy_text(self):
+        clip = self._selected_clip()
+        if clip is None:
+            return
+        QGuiApplication.clipboard().setText(
+            publish_text(clip.title, clip.description, clip.hashtags)
+        )
+        self.copy_button.setText("¡Copiado!")
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(1500, lambda: self.copy_button.setText("Copiar texto"))
 
     def _request_like(self):
         clip_id = self.selected_id()

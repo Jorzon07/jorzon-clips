@@ -165,3 +165,15 @@ def test_flash_models_order(monkeypatch):
     names = GeminiClipJudge("clave", retries=0)._find_flash_models()
     assert names[:2] == ["gemini-3.5-flash", "gemini-2.5-flash"]
     assert "gemini-2.5-flash-image" not in names
+
+
+def test_publish_helpers():
+    from src.domain.services.publish import publish_text, safe_filename
+    from src.infrastructure.ai.clip_judge import clean_hashtags
+    assert safe_filename('¿Me caí? "a la" lava: 100%/real') == "¿Me caí a la lava 100%real"
+    assert safe_filename("  ...  ") == ""
+    assert clean_hashtags(["#Minecraft", "minecraft", "humor gamer", "#fail!"]) == ["#minecraft", "#humorgamer", "#fail"]
+    assert clean_hashtags("#a, #b") == ["#a", "#b"]
+    assert publish_text("T", "D", "#a #b") == "T\n\nD\n\n#a #b"
+    verdict = parse_verdict(json.dumps(_verdict(description="Qué susto", hashtags=["#Minecraft"])))
+    assert verdict["description"] == "Qué susto" and verdict["hashtags"] == ["#minecraft"]

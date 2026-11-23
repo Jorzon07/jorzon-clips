@@ -2663,6 +2663,7 @@ class JorzonClips(QMainWindow):
                 "use_gpu": True,
                 "input_size": (recording.width, recording.height),
                 "force": force_export,
+                "previous": clip.short_path,
             }
 
         self.analysis_worker.enqueue(job)
@@ -2694,12 +2695,19 @@ class JorzonClips(QMainWindow):
         clip.suggested_start = result["suggested_start"]
         clip.suggested_end = result["suggested_end"]
         clip.title = result.get("title") or ""
+        clip.description = result.get("description") or ""
+        clip.hashtags = " ".join(result.get("hashtags") or [])
         clip.error = ""
         clip.words_json = json.dumps(
             result.get("transcript_data") or {}, ensure_ascii=False
         )
 
         if result.get("short_path"):
+            old_short = clip.short_path
+            if old_short and Path(old_short) != Path(result["short_path"]):
+                # Al rehacerlo con otro título: no dejar el anterior.
+                self._release_player_if_using([old_short])
+                self.cleanup_service.delete_short(old_short)
             clip.short_path = result["short_path"]
             try:
                 self.clip_library_service.register_clip(
@@ -2998,8 +3006,9 @@ class JorzonClips(QMainWindow):
             self.auto_clip_repository.update(clip)
 
             verdict = {
-                key: moment[key]
-                for key in ("score", "keep", "category", "title", "reason")
+                key: moment.get(key)
+                for key in ("score", "keep", "category", "title", "reason",
+                            "description", "hashtags")
             }
             verdict["start"] = moment["clip_start"]
             verdict["end"] = moment["clip_end"]

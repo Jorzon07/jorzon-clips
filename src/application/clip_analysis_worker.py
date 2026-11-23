@@ -11,7 +11,10 @@ from dataclasses import asdict
 
 from PySide6.QtCore import QObject, Signal
 
+from pathlib import Path
+
 from src.domain.services.clip_scoring import analyze_clip, apply_verdict
+from src.domain.services.publish import publish_text, safe_filename
 from src.infrastructure.ai.clip_judge import GeminiClipJudge
 from src.infrastructure.app_logging import get_logger
 from src.infrastructure.media.shorts_renderer import render_short
@@ -152,11 +155,12 @@ class ClipAnalysisWorker(QObject):
             if export and (analysis.keep or export.get("force")):
                 start = export.get("start", analysis.suggested_start)
                 end = export.get("end", analysis.suggested_end)
+                output = self._output_path(export, analysis.title)
 
                 try:
                     path = render_short(
                         source=job["path"],
-                        output=export["output"],
+                        output=output,
                         start=start,
                         end=end,
                         input_size=export["input_size"],
@@ -167,12 +171,35 @@ class ClipAnalysisWorker(QObject):
                         use_gpu=export.get("use_gpu", True),
                     )
                     result["short_path"] = str(path)
+                    # Texto para copiar y pegar al publicar.
+                    text = publish_text(
+                        analysis.title, analysis.description, analysis.hashtags
+                    )
+                    if text:
+                        Path(path).with_suffix(".txt").write_text(
+                            text + "\n", encoding="utf-8"
+                        )
                 except Exception as error:
                     log.exception("Error exportando el Short del clip %s", clip_id)
                     result["export_error"] = str(error)
 
             if not self.isInterruptionRequested():
                 self.finished_clip.emit(clip_id, result)
+
+    @staticmethod
+    def _output_path(export, title):
+        """Nombrar el Short con el título de la IA (sin pisar otro)."""
+        default = Path(export["output"])
+        name = safe_filename(title)
+        if not name:
+            return default
+        previous = export.get("previous")
+        candidate = default.with_name(f"{name}.mp4")
+        number = 2
+        while candidate.exists() and str(candidate) != (previous or ""):
+            candidate = default.with_name(f"{name} {number}.mp4")
+            number += 1
+        return candidate
 
     def _judge(self, job, transcript, analysis):
         config = job["judge"]

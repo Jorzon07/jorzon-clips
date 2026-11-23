@@ -62,11 +62,7 @@ class CleanupService:
         freed += _remove(clip.recording_path)
 
         if clip.short_path:
-            short = self.clips.get_by_path(clip.short_path)
-            if short is not None:
-                freed += _remove(short.thumbnail_path)
-                self.clips.delete(short.id)
-            freed += _remove(clip.short_path)
+            freed += self.delete_short(clip.short_path)
 
         with get_connection() as connection:
             connection.execute(
@@ -80,6 +76,17 @@ class CleanupService:
             clip.title or "sin título", clip.score, freed / 1e6,
             Path(clip.recording_path).name,
         )
+        return freed
+
+    def delete_short(self, path):
+        """Borrar un Short, su texto para publicar y su registro."""
+        freed = 0
+        short = self.clips.get_by_path(path)
+        if short is not None:
+            freed += _remove(short.thumbnail_path)
+            self.clips.delete(short.id)
+        freed += _remove(path)
+        freed += _remove(str(Path(path).with_suffix(".txt")))
         return freed
 
     def delete_recording(self, path):

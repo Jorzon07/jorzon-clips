@@ -35,8 +35,11 @@ RESPONSE_SCHEMA = {
         "start": {"type": "NUMBER"},
         "end": {"type": "NUMBER"},
         "reason": {"type": "STRING"},
+        "description": {"type": "STRING"},
+        "hashtags": {"type": "ARRAY", "items": {"type": "STRING"}},
     },
-    "required": ["score", "keep", "category", "title", "start", "end", "reason"],
+    "required": ["score", "keep", "category", "title", "start", "end",
+                 "reason", "description", "hashtags"],
 }
 
 PROMPT = """Eres editor de clips para TikTok, YouTube Shorts y Reels de un \
@@ -68,6 +71,10 @@ devuelve keep=false y el mejor tramo igualmente.
 title: título corto en español para redes (máx. 60 caracteres), \
 llamativo pero fiel a lo que pasa, sin hashtags.
 reason: una frase en español explicando la nota.
+description: 1-2 frases en español para la descripción del vídeo, con \
+gancho y sin hashtags.
+hashtags: 3 a 6 hashtags en minúsculas sin espacios (incluye el juego si \
+se sabe; nada de #fyp genéricos repetidos).
 
 Transcripción:
 {lines}
@@ -88,8 +95,11 @@ MOMENTS_SCHEMA = {
                     "start": {"type": "NUMBER"},
                     "end": {"type": "NUMBER"},
                     "reason": {"type": "STRING"},
+                    "description": {"type": "STRING"},
+                    "hashtags": {"type": "ARRAY", "items": {"type": "STRING"}},
                 },
-                "required": ["score", "category", "title", "start", "end", "reason"],
+                "required": ["score", "category", "title", "start", "end",
+                             "reason", "description", "hashtags"],
             },
         },
     },
@@ -116,10 +126,27 @@ de duración), empezando justo antes del gancho o del contexto mínimo y \
 terminando tras el remate, sin cortar frases. score 0-100 (60-80 subible, \
 80-100 muy bueno). title: título corto en español para redes (máx. 60 \
 caracteres), fiel a lo que pasa, sin hashtags. reason: una frase.
+description: 1-2 frases en español para la descripción del vídeo, con \
+gancho y sin hashtags.
+hashtags: 3 a 6 hashtags en minúsculas sin espacios (incluye el juego si \
+se sabe; nada de #fyp genéricos repetidos).
 
 Transcripción:
 {lines}
 """
+
+
+def clean_hashtags(raw, limit=6):
+    """Normalizar a ["#minecraft", ...] sin duplicados."""
+    if isinstance(raw, str):
+        raw = raw.replace(",", " ").split()
+    result = []
+    for tag in raw or []:
+        tag = "".join(ch for ch in str(tag).lower() if ch.isalnum() or ch == "_")
+        tag = f"#{tag}" if tag else ""
+        if tag and tag not in result:
+            result.append(tag)
+    return result[:limit]
 
 
 def _clock(seconds):
@@ -168,6 +195,8 @@ def parse_moments(text, duration, max_moments=8):
                 "start": start,
                 "end": end,
                 "reason": str(item.get("reason") or "").strip(),
+                "description": str(item.get("description") or "").strip(),
+                "hashtags": clean_hashtags(item.get("hashtags")),
             }
         except (KeyError, TypeError, ValueError):
             continue
@@ -234,6 +263,8 @@ def parse_verdict(text):
             "start": float(data["start"]),
             "end": float(data["end"]),
             "reason": str(data.get("reason") or "").strip(),
+            "description": str(data.get("description") or "").strip(),
+            "hashtags": clean_hashtags(data.get("hashtags")),
         }
     except (KeyError, TypeError, ValueError) as error:
         raise ClipJudgeError(f"Faltan datos en la respuesta de la IA: {text[:200]}") from error
