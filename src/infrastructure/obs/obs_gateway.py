@@ -209,6 +209,49 @@ class ObsGateway:
             if key.startswith("mic") and value
         ]
 
+    def get_audio_setup(self):
+        """Datos de OBS que influyen en la calidad de los clips.
+
+        replay_seconds: duración del Replay Buffer (None si no se sabe).
+        discord: "separado" si las voces de Discord tienen su propia
+        fuente, "no" si no se encuentra ninguna.
+        """
+        replay_seconds = None
+        try:
+            data = self._send(
+                "GetOutputSettings", {"outputName": "Replay Buffer"}
+            )
+            settings = data.get("outputSettings") or {}
+            value = settings.get("max_time_sec")
+            if value:
+                replay_seconds = int(value)
+        except Exception:
+            pass
+
+        discord = "no"
+        try:
+            inputs = self._send("GetInputList").get("inputs") or []
+        except Exception:
+            inputs = []
+
+        for item in inputs:
+            name = item.get("inputName") or ""
+            if "discord" in name.lower():
+                discord = "separado"
+                break
+            if item.get("inputKind") == "wasapi_process_output_capture":
+                try:
+                    settings = self._send(
+                        "GetInputSettings", {"inputName": name}
+                    ).get("inputSettings") or {}
+                except Exception:
+                    continue
+                if "discord" in str(settings.get("window", "")).lower():
+                    discord = "separado"
+                    break
+
+        return {"replay_seconds": replay_seconds, "discord": discord}
+
     def event_thread_alive(self):
         events = self._events
         worker = getattr(events, "worker", None) if events else None

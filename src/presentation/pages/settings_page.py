@@ -170,8 +170,8 @@ class SettingsPage(QWidget):
         self.sensitivity_combo = QComboBox()
         for label, value in (
             ("Baja: solo gritos muy claros", "baja"),
-            ("Media (recomendada)", "media"),
-            ("Alta: más clips, más falsos positivos", "alta"),
+            ("Media (recomendada sin Gemini)", "media"),
+            ("Alta: más candidatos (recomendada con Gemini)", "alta"),
         ):
             self.sensitivity_combo.addItem(label, value)
 

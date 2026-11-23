@@ -55,6 +55,10 @@ class DetectorConfig:
     cooldown_seconds: float = 25.0
     # Las fuentes que no son micrófono necesitan este extra.
     non_mic_extra_db: float = 3.0
+    # Las voces de Discord (tus amigos) necesitan un poco más: si no,
+    # cualquier risa de un amigo guardaría un clip en el que tú no
+    # sales reaccionando.
+    friend_extra_db: float = 3.0
     # Si pasa este tiempo sin ningún momento, el umbral baja poco a
     # poco (Gemini descarta después los flojos)…
     drought_seconds: float = 300.0
@@ -90,6 +94,7 @@ class Highlight:
 @dataclass
 class _InputState:
     is_mic: bool
+    is_friend: bool = False
     samples: deque = field(default_factory=deque)       # (t, dB)
     history: deque = field(default_factory=deque)       # (t, nivel suavizado)
     first_seen: Optional[float] = None
@@ -122,6 +127,11 @@ class AudioHighlightDetector:
         lowered = name.lower()
         return "mic" in lowered or "micro" in lowered
 
+    @staticmethod
+    def is_friend(name):
+        """Fuente con las voces de una llamada (Discord)."""
+        return "discord" in name.lower()
+
     def feed(self, now, levels_db):
         """Añadir una lectura de niveles {fuente: dBFS}.
 
@@ -139,7 +149,9 @@ class AudioHighlightDetector:
             state = self._inputs.get(name)
 
             if state is None:
-                state = _InputState(is_mic=self.is_mic(name))
+                state = _InputState(
+                    is_mic=self.is_mic(name), is_friend=self.is_friend(name)
+                )
                 state.first_seen = now
                 self._inputs[name] = state
 
@@ -233,6 +245,8 @@ class AudioHighlightDetector:
         above_db, absolute_db = config.thresholds
         if not state.is_mic:
             above_db += config.non_mic_extra_db
+        if state.is_friend:
+            above_db += config.friend_extra_db
         relax = self.relax_db(now)
         above_db = max(config.min_above_db, above_db - relax)
         return above_db, absolute_db - relax

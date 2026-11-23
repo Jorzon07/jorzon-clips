@@ -169,6 +169,16 @@ class HomePage(QWidget):
             self._status_rows[key] = (icon, detail, button)
 
         status_layout.addLayout(self._status_grid)
+
+        # Consejos para sacar mejores clips (no cuentan como pasos
+        # pendientes: la app funciona igual sin ellos).
+        self.tips_label = QLabel("")
+        self.tips_label.setObjectName("tip")
+        self.tips_label.setWordWrap(True)
+        self.tips_label.setTextFormat(Qt.TextFormat.RichText)
+        self.tips_label.setVisible(False)
+        status_layout.addSpacing(8)
+        status_layout.addWidget(self.tips_label)
         status_layout.addStretch()
 
         self.ready_label = QLabel("")
@@ -207,6 +217,18 @@ class HomePage(QWidget):
                 f"● Falta {len(missing)} "
                 f"{'paso' if len(missing) == 1 else 'pasos'} por revisar."
             )
+
+    def set_tips(self, tips):
+        """Consejos opcionales para mejores clips."""
+        if not tips:
+            self.tips_label.setVisible(False)
+            return
+        items = "".join(f"<li style='margin-bottom:4px'>{tip}</li>" for tip in tips)
+        self.tips_label.setText(
+            "<b>💡 Para mejores clips</b>"
+            f"<ul style='margin-left:-20px'>{items}</ul>"
+        )
+        self.tips_label.setVisible(True)
 
     def set_recent_clips(self, clips, thumbnails=None, limit=8):
         thumbnails = thumbnails or {}

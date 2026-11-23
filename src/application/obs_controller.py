@@ -66,6 +66,8 @@ class ObsController(QObject):
     highlight_detected = Signal(dict)
     # Posición de la cámara: (x, y, w, h) en fracciones o None, y nombre.
     camera_detected = Signal(object, str)
+    # Ajustes de OBS que afectan a los clips (ver ObsGateway.get_audio_setup).
+    audio_setup = Signal(dict)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -198,6 +200,17 @@ class ObsController(QObject):
         log.info("Conectado a OBS %s", version)
 
         self._mic_inputs = gateway.get_mic_inputs()
+
+        try:
+            setup = gateway.get_audio_setup()
+        except Exception:
+            log.exception("No se pudo leer la configuración de audio de OBS")
+        else:
+            log.info(
+                "Replay Buffer: %s s · Discord: %s",
+                setup["replay_seconds"], setup["discord"],
+            )
+            self.audio_setup.emit(setup)
 
         with self._detector_lock:
             if self._detector is not None:

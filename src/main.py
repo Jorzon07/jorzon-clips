@@ -112,6 +112,13 @@ QLabel#brand {
     font-weight: 800;
 }
 
+QLabel#tip {
+    background-color: #1E2A3A;
+    border: 1px solid #2F4460;
+    border-radius: 8px;
+    padding: 8px 10px;
+    color: #C9D6E8;
+}
 QLabel#muted {
     color: #9298A5;
     font-size: 12px;
@@ -1712,6 +1719,45 @@ class JorzonClips(QMainWindow):
             "camera", camera,
             "" if camera else "Pulsa \"Detectar en OBS\" en Configuración.",
         )
+        self.home_page.set_tips(self._setup_tips())
+
+    def on_obs_audio_setup(self, setup):
+        self.obs_audio_setup = setup
+        self.update_setup_status()
+
+    def _setup_tips(self):
+        """Consejos que mejoran los clips pero no son obligatorios."""
+        settings = self.settings
+        setup = getattr(self, "obs_audio_setup", None) or {}
+        tips = []
+
+        seconds = setup.get("replay_seconds")
+        if seconds and seconds < 90:
+            tips.append(
+                f"Tu Replay Buffer guarda {seconds} s. Súbelo a 90–120 s "
+                "(OBS > Ajustes > Salida) para que el clip incluya lo que "
+                "pasó antes de la reacción."
+            )
+
+        if self.obs_controller.connected and setup.get("discord") == "no":
+            tips.append(
+                "Si juegas con amigos por Discord, añade en OBS una "
+                "fuente «Captura de audio de aplicación» con Discord y "
+                "llámala «Discord». Así la app pide más a sus risas que "
+                "a las tuyas y salen menos clips donde tú no reaccionas."
+            )
+
+        gemini = settings.ai_judge_enabled and bool(settings.gemini_api_key)
+        if (
+            gemini and settings.auto_clip_enabled
+            and settings.auto_clip_sensitivity != "alta"
+        ):
+            tips.append(
+                "Con Gemini activo puedes poner la sensibilidad en Alta: "
+                "salen más candidatos y Gemini se queda con los buenos."
+            )
+
+        return tips
 
     def open_setup_section(self, key):
         self.navigate(PAGE_SETTINGS)
@@ -2114,6 +2160,7 @@ class JorzonClips(QMainWindow):
         controller.highlight_detected.connect(self.on_highlight_detected)
         controller.auto_replay_saved.connect(self.on_auto_replay_saved)
         controller.camera_detected.connect(self.on_camera_detected)
+        controller.audio_setup.connect(self.on_obs_audio_setup)
         self.settings_page.detect_camera_requested.connect(
             controller.detect_camera
         )

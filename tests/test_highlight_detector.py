@@ -149,3 +149,22 @@ def test_estadisticas_para_el_registro():
     stats = detector.pop_stats()
     assert stats["Mic/Aux"][0] > -20 and stats["Mic/Aux"][3] > 0
     assert detector.pop_stats() == {}
+
+
+def test_risas_de_discord_necesitan_mas_margen():
+    def scenario(source):
+        detector = AudioHighlightDetector(DetectorConfig(sensitivity="media"))
+        base = {"Mic/Aux": -40.0, source: -30.0}
+        laugh = {"Mic/Aux": -40.0, source: -18.0}   # +12 dB
+        found, _ = run(detector, [(30, base), (2, laugh), (5, base)])
+        return found
+
+    # La misma subida cuenta en el audio del juego, pero no en Discord.
+    assert len(scenario("Audio del juego")) == 1
+    assert scenario("Discord") == []
+
+    # Una carcajada de verdad en Discord sí cuenta.
+    detector = AudioHighlightDetector(DetectorConfig(sensitivity="media"))
+    base = {"Mic/Aux": -40.0, "Discord": -30.0}
+    found, _ = run(detector, [(30, base), (2, {"Mic/Aux": -40.0, "Discord": -14.0}), (5, base)])
+    assert len(found) == 1 and found[0].input_name == "Discord"
