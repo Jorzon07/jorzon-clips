@@ -11,6 +11,10 @@ from dataclasses import dataclass
 
 OUT_W = 1080
 OUT_H = 1920
+
+# Filtros para que la cámara ampliada se vea menos pixelada.
+CAMERA_CLEANUP = "hqdn3d=2:1.5:3:3"
+CAMERA_SHARPEN = "unsharp=5:5:0.7:5:5:0"
 # La cámara nunca ocupa más de este alto en el vertical.
 MAX_CAMERA_H = 760
 MIN_CAMERA_H = 420
@@ -112,8 +116,14 @@ def stacked_filter(layout, subtitles_filter=None):
     """filter_complex de FFmpeg para el formato con cámara arriba."""
     chain = (
         "[0:v]split=2[cam_in][game_in];"
-        f"[cam_in]{layout.camera.filter()},scale={OUT_W}:{layout.camera_h},setsar=1[cam];"
-        f"[game_in]{layout.game.filter()},scale={OUT_W}:{layout.game_h},setsar=1[game];"
+        # La cámara suele ser pequeña en la grabación y se amplía mucho:
+        # quitar ruido antes de ampliar, ampliar con lanczos y enfocar un
+        # poco disimula los píxeles.
+        f"[cam_in]{layout.camera.filter()},{CAMERA_CLEANUP},"
+        f"scale={OUT_W}:{layout.camera_h}:flags=lanczos,{CAMERA_SHARPEN},"
+        "setsar=1[cam];"
+        f"[game_in]{layout.game.filter()},"
+        f"scale={OUT_W}:{layout.game_h}:flags=lanczos,setsar=1[game];"
         "[cam][game]vstack=inputs=2"
     )
     if subtitles_filter:

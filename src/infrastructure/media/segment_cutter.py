@@ -28,9 +28,9 @@ def cut_segment(source, output, start, duration, use_gpu=True):
 
     for encoder in encoders:
         video_args = (
-            ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "20", "-b:v", "0"]
+            ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "18", "-b:v", "0"]
             if encoder == "h264_nvenc"
-            else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19"]
+            else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17"]
         )
         command = [
             imageio_ffmpeg.get_ffmpeg_exe(),
