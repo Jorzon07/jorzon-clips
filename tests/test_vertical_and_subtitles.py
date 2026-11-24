@@ -117,3 +117,14 @@ def test_karaoke_resalta_cada_palabra():
     # Sin karaoke, una línea por frase.
     plain = _build_ass(chunks, 960, karaoke=False)
     assert sum(line.startswith("Dialogue") for line in plain.splitlines()) == 2
+
+
+def test_webcam_en_espejo_no_se_desplaza():
+    # Volteo horizontal en OBS: escala negativa y la posición queda en
+    # el borde derecho (caso real: la cámara salía corrida a la derecha).
+    rect = ObsGateway._item_rect({
+        "positionX": 404.0, "positionY": 25.0, "alignment": 5,
+        "scaleX": -0.2, "scaleY": 0.2, "width": -380.0, "height": 214.0,
+        "boundsType": "OBS_BOUNDS_NONE",
+    })
+    assert rect == (24.0, 25.0, 380.0, 214.0)

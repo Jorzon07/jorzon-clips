@@ -357,7 +357,13 @@ class ObsGateway:
             w = float(transform.get("width") or 0)
             h = float(transform.get("height") or 0)
 
-        # Una escala negativa (volteo) da un tamaño negativo.
+        # Una fuente volteada (por ejemplo, la webcam en espejo) tiene
+        # escala negativa: OBS la dibuja hacia el otro lado del punto
+        # de anclaje, así que el rectángulo se desplaza su propio tamaño.
+        scale_x = float(transform.get("scaleX") or 1)
+        scale_y = float(transform.get("scaleY") or 1)
+        flip_x = scale_x < 0 or w < 0
+        flip_y = scale_y < 0 or h < 0
         w, h = abs(w), abs(h)
 
         x = _aligned_origin(
@@ -368,6 +374,10 @@ class ObsGateway:
             float(transform.get("positionY") or 0), h, alignment,
             ALIGN_TOP, ALIGN_BOTTOM
         )
+        if flip_x:
+            x -= w
+        if flip_y:
+            y -= h
 
         return x, y, w, h
 
