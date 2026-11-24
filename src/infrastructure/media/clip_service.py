@@ -1,11 +1,14 @@
 
+import shutil
 import subprocess
+import tempfile
 import threading
 from pathlib import Path
 
 import imageio_ffmpeg
 
 from src.domain.models.export_profile import EXPORT_PROFILES
+from src.domain.services.subtitles import relative_chunks
 from src.domain.services.vertical_layout import stacked_filter, stacked_layout
 from src.infrastructure.paths import DATA_DIR
 
@@ -20,7 +23,7 @@ class ClipService:
         self.process = None
         self._lock = threading.Lock()
 
-    def _video_filter(self, profile):
+    def _video_filter(self, profile, subtitles=None):
         w, h = profile.width, profile.height
 
         if profile.mode == "horizontal":
@@ -34,6 +37,7 @@ class ClipService:
             return (
                 f"scale={w}:{h}:force_original_aspect_ratio=increase,"
                 f"crop={w}:{h},setsar=1"
+                + (f",{subtitles}" if subtitles else "")
             )
 
         if profile.mode == "vertical_blur":
@@ -45,13 +49,15 @@ class ClipService:
                 f"[fg]scale={w}:{h}:"
                 "force_original_aspect_ratio=decrease[front];"
                 "[blur][front]overlay=(W-w)/2:(H-h)/2,"
-                "setsar=1[vout]"
+                "setsar=1"
+                + (f",{subtitles}" if subtitles else "")
+                + "[vout]"
             )
 
         raise ValueError("Perfil de exportación desconocido.")
 
     def _run_ffmpeg(
-        self, command, duration, progress_callback, cancel_event
+        self, command, duration, progress_callback, cancel_event, cwd=None
     ):
         if cancel_event.is_set():
             raise InterruptedError("Exportación cancelada.")
@@ -63,7 +69,8 @@ class ClipService:
             text=True,
             encoding="utf-8",
             errors="replace",
-            bufsize=1
+            bufsize=1,
+            cwd=cwd,
         )
 
         with self._lock:
@@ -131,8 +138,12 @@ class ClipService:
         profile_key="horizontal",
         use_gpu=True,
         camera_rect=None,
-        input_size=None
+        input_size=None,
+        subtitle_chunks=None,
+        karaoke=True,
     ):
+        """subtitle_chunks: frases con tiempos de la grabación (formato de
+        phrase_chunks). Solo se usan en los formatos verticales."""
         cancel_event = cancel_event or threading.Event()
 
         source = Path(input_path).resolve()
@@ -155,6 +166,7 @@ class ClipService:
 
         destination.parent.mkdir(parents=True, exist_ok=True)
 
+        layout = None
         if profile.mode == "vertical_camera":
             if not camera_rect or not input_size:
                 raise ValueError(
@@ -162,18 +174,38 @@ class ClipService:
                     "Configuración > Formato vertical."
                 )
             layout = stacked_layout(input_size[0], input_size[1], camera_rect)
+
+        # Subtítulos (solo en vertical): el .ass va en una carpeta
+        # temporal que hace de carpeta de trabajo de FFmpeg.
+        work_dir = None
+        subtitles = None
+        chunks = (
+            relative_chunks(subtitle_chunks, start_time, end_time)
+            if subtitle_chunks and profile.mode != "horizontal" else []
+        )
+        if chunks:
+            from src.infrastructure.media.shorts_renderer import write_subtitles
+
+            (DATA_DIR / "cache").mkdir(parents=True, exist_ok=True)
+            work_dir = Path(
+                tempfile.mkdtemp(prefix="export-", dir=DATA_DIR / "cache")
+            )
+            center_y = layout.seam_y if layout else int(profile.height * 0.72)
+            subtitles = write_subtitles(work_dir, chunks, center_y, karaoke)
+
+        if layout is not None:
             filter_args = [
-                "-filter_complex", stacked_filter(layout),
+                "-filter_complex", stacked_filter(layout, subtitles),
                 "-map", "[vout]"
             ]
         elif profile.mode == "vertical_blur":
             filter_args = [
-                "-filter_complex", self._video_filter(profile),
+                "-filter_complex", self._video_filter(profile, subtitles),
                 "-map", "[vout]"
             ]
         else:
             filter_args = [
-                "-vf", self._video_filter(profile),
+                "-vf", self._video_filter(profile, subtitles),
                 "-map", "0:v:0"
             ]
 
@@ -232,7 +264,7 @@ class ClipService:
                 try:
                     self._run_ffmpeg(
                         command, duration,
-                        progress_callback, cancel_event
+                        progress_callback, cancel_event, cwd=work_dir
                     )
 
                     if (
@@ -263,6 +295,8 @@ class ClipService:
         finally:
             if temporary.exists():
                 temporary.unlink()
+            if work_dir is not None:
+                shutil.rmtree(work_dir, ignore_errors=True)
 
     def cancel_export(self):
         with self._lock:

@@ -4,6 +4,7 @@ Métodos de JorzonClips (ver src/main.py). Usan los atributos
 que crea JorzonClips.__init__.
 """
 
+import json
 from pathlib import Path
 from PySide6.QtGui import (
     QShortcut,
@@ -39,6 +40,7 @@ from src.presentation.widgets.format_icons import format_icon
 from src.application.timeline_thumbnail_worker import (
     TimelineThumbnailWorker
 )
+from src.domain.services.subtitles import phrase_chunks
 from src.domain.services.vertical_layout import parse_rect
 from src.infrastructure.app_logging import get_logger
 
@@ -381,6 +383,14 @@ class EditorMixin:
             lambda index: self.format_group.button(index).setChecked(True)
             if self.format_group.button(index) else None
         )
+        # Por defecto, el mismo formato vertical que los Shorts.
+        self.export_format_combo.setCurrentIndex(
+            self.export_format_combo.findData(
+                "vertical_camera"
+                if self.settings.short_layout == "camara"
+                else "vertical_blur"
+            )
+        )
 
         self.gpu_export_checkbox.setText("Usar GPU NVIDIA (NVENC)")
         self.gpu_export_checkbox.setObjectName("toggle")
@@ -653,7 +663,9 @@ class EditorMixin:
             input_size=(
                 self.current_recording.width,
                 self.current_recording.height
-            )
+            ),
+            subtitle_chunks=self._editor_subtitles(profile_key),
+            karaoke=self.settings.short_karaoke,
         )
 
         self.export_worker.progress.connect(
@@ -677,6 +689,37 @@ class EditorMixin:
         )
 
         self.export_worker.start()
+
+    def _editor_subtitles(self, profile_key):
+        """Subtítulos para exportar en vertical desde el Editor: los de
+        Whisper (o los corregidos) del clip automático de esta grabación."""
+        if profile_key == "horizontal" or not self.settings.short_subtitles:
+            return None
+        clip = self.auto_clip_repository.get_by_path(self.current_recording.path)
+        if clip is None or not clip.words_json:
+            return None
+        try:
+            transcript = json.loads(clip.words_json)
+            saved = json.loads(clip.subtitles_json) if clip.subtitles_json else []
+        except ValueError:
+            return None
+        words = [
+            word
+            for segment in transcript.get("segments", [])
+            for word in segment.get("words", [])
+        ]
+        chunks = phrase_chunks(words, 0.0, float("inf"))
+        if saved:
+            # Lo corregido a mano manda; fuera de ese tramo, Whisper.
+            first, last = saved[0]["start"], saved[-1]["end"]
+            chunks = sorted(
+                saved + [
+                    chunk for chunk in chunks
+                    if chunk["end"] <= first or chunk["start"] >= last
+                ],
+                key=lambda chunk: chunk["start"],
+            )
+        return chunks or None
 
     def cancel_clip_export(self):
 

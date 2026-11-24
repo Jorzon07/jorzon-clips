@@ -52,6 +52,25 @@ def _find_font():
     return None, None
 
 
+def write_subtitles(folder, chunks, center_y, karaoke=True):
+    """Crear subs.ass (y la fuente) en folder y devolver el filtro de
+    FFmpeg. FFmpeg debe ejecutarse con folder como carpeta de trabajo:
+    así se evitan las rutas de Windows dentro del filtro."""
+    folder = Path(folder)
+    font_path, font_name = _find_font()
+
+    ass = build_ass(chunks, center_y, karaoke=karaoke)
+    if font_name:
+        ass = ass.replace("Arial Black", font_name, 1)
+    (folder / "subs.ass").write_text(ass, encoding="utf-8")
+
+    if font_path:
+        (folder / "fonts").mkdir(exist_ok=True)
+        shutil.copy(font_path, folder / "fonts" / font_path.name)
+        return "ass=subs.ass:fontsdir=fonts"
+    return "ass=subs.ass"
+
+
 def render_short(
     source,
     output,
@@ -100,23 +119,10 @@ def render_short(
             chunks = relative_chunks(chunks, float(start), float(end))
 
         if chunks:
-            font_path, font_name = _find_font()
             # Con cámara, los subtítulos van en la unión; si no, en el
             # tercio inferior.
             center_y = stacked.seam_y if stacked else int(OUT_H * 0.72)
-
-            ass = build_ass(chunks, center_y, karaoke=karaoke)
-            if font_name:
-                ass = ass.replace("Arial Black", font_name, 1)
-
-            (temp / "subs.ass").write_text(ass, encoding="utf-8")
-
-            if font_path:
-                (temp / "fonts").mkdir()
-                shutil.copy(font_path, temp / "fonts" / font_path.name)
-                subtitles_filter = "ass=subs.ass:fontsdir=fonts"
-            else:
-                subtitles_filter = "ass=subs.ass"
+            subtitles_filter = write_subtitles(temp, chunks, center_y, karaoke)
 
         graph = (
             stacked_filter(stacked, subtitles_filter)

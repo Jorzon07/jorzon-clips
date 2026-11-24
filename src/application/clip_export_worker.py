@@ -21,7 +21,9 @@ class ClipExportWorker(QThread):
         profile_key="horizontal",
         use_gpu=True,
         camera_rect=None,
-        input_size=None
+        input_size=None,
+        subtitle_chunks=None,
+        karaoke=True,
     ):
         super().__init__()
 
@@ -34,6 +36,8 @@ class ClipExportWorker(QThread):
         self.use_gpu = use_gpu
         self.camera_rect = camera_rect
         self.input_size = input_size
+        self.subtitle_chunks = subtitle_chunks
+        self.karaoke = karaoke
 
         self.cancel_event = threading.Event()
 
@@ -49,7 +53,9 @@ class ClipExportWorker(QThread):
                 profile_key=self.profile_key,
                 use_gpu=self.use_gpu,
                 camera_rect=self.camera_rect,
-                input_size=self.input_size
+                input_size=self.input_size,
+                subtitle_chunks=self.subtitle_chunks,
+                karaoke=self.karaoke,
             )
 
             if self.cancel_event.is_set():
