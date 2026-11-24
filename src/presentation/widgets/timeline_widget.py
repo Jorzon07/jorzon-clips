@@ -239,7 +239,7 @@ class TimelineWidget(QWidget):
                 (self.view_start + step - 1) // step
             ) * step
 
-            painter.setPen(QColor("#9298A5"))
+            painter.setPen(QColor("#B7AEDB"))
 
             for time_ms in range(
                 first_tick,
@@ -271,7 +271,7 @@ class TimelineWidget(QWidget):
                 )
 
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#292D36"))
+        painter.setBrush(QColor(255, 255, 255, 22))
         painter.drawRoundedRect(track, 4, 4)
 
         # Todo el contenido de la pista queda recortado
@@ -341,9 +341,9 @@ class TimelineWidget(QWidget):
             )
         )
 
-        # Selección naranja.
+        # Selección rosa.
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor("#F28C28"), 2))
+        painter.setPen(QPen(QColor("#FF4FA3"), 3))
         painter.drawRect(
             QRectF(
                 start_x, top,
@@ -371,8 +371,8 @@ class TimelineWidget(QWidget):
 
         # Marcadores del directo en amarillo.
         if self.markers:
-            painter.setPen(QPen(QColor("#FFD43B"), 2))
-            painter.setBrush(QColor("#FFD43B"))
+            painter.setPen(QPen(QColor("#FFE14F"), 2))
+            painter.setBrush(QColor("#FFE14F"))
 
             for marker in self.markers:
                 marker_x = self._time_to_x(marker)
@@ -390,12 +390,12 @@ class TimelineWidget(QWidget):
                     QPointF(marker_x, top + height - 4),
                 ]))
 
-        # Cabezal de reproducción azul.
+        # Cabezal de reproducción blanco.
         position_x = self._time_to_x(self.position)
 
         if left <= position_x <= left + width:
             painter.setPen(
-                QPen(QColor("#45C8FF"), 2)
+                QPen(QColor("#FFFFFF"), 2)
             )
             painter.drawLine(
                 int(position_x), 10,

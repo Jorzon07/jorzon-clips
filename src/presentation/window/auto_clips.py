@@ -47,30 +47,19 @@ class AutoClipsMixin:
 
         if not status.get("auto_enabled"):
             page.set_live_status(
-                "● Detección automática desactivada (actívala en "
-                "Configuración)", False
+                "● Detección automática desactivada", False
             )
             return
 
         if not status.get("replay_available"):
             page.set_live_status(
-                "● Activa el Replay Buffer en OBS (Ajustes > Salida > "
-                "Búfer de repetición) para guardar clips automáticos.",
+                "● Activa el Replay Buffer en OBS (Ajustes > Salida)",
                 False
             )
             return
 
         audio = status.get("audio") or {}
-
-        # Mostrar primero los micrófonos y después el resto.
-        parts = []
-        for name, info in sorted(
-            audio.items(), key=lambda item: not item[1]["is_mic"]
-        )[:3]:
-            parts.append(
-                f"{name}: {info['level']:.0f} dB "
-                f"(umbral {info['threshold']:.0f} dB)"
-            )
+        page.set_audio_levels(audio if status.get("meters_ok") else {})
 
         replay = (
             "Replay Buffer activo" if status.get("replay_active")
@@ -78,17 +67,14 @@ class AutoClipsMixin:
         )
         if not status.get("meters_ok"):
             page.set_live_status(
-                "● No llega el audio de OBS: sin él no se detectan momentos. "
-                "La app se reconecta sola; si sigue así, reinicia OBS. "
-                f"{replay}",
+                "● No llega el audio de OBS. La app se reconecta sola; "
+                "si sigue así, reinicia OBS.",
                 False,
             )
             return
 
-        levels = " · ".join(parts)
-
         page.set_live_status(
-            f"● Escuchando: {levels} · {replay}",
+            f"● Escuchando tu directo · {replay}",
             bool(status.get("replay_active"))
         )
 

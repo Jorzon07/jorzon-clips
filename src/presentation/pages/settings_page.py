@@ -55,7 +55,7 @@ class SettingsPage(QWidget):
         content = QWidget()
         content.setObjectName("settings_content")
         content.setStyleSheet(
-            "QWidget#settings_content { background-color: #111318; }"
+            "QWidget#settings_content { background: transparent; }"
         )
         scroll.setStyleSheet("QScrollArea { background: transparent; }")
         scroll.setWidget(content)
@@ -695,7 +695,7 @@ class SettingsPage(QWidget):
 
     def _on_ai_test_done(self, ok, message):
         self.ai_test_button.setEnabled(True)
-        color = "#7BD88F" if ok else "#E9A34F"
+        color = "#4BF2A6" if ok else "#FFB347"
         self.ai_status_label.setStyleSheet(f"color: {color};")
         self.ai_status_label.setText(message)
 
@@ -705,12 +705,12 @@ class SettingsPage(QWidget):
             self.connect_requested.emit(self._settings)
 
     def show_feedback(self, text, error=False):
-        color = "#FF6B6B" if error else "#7BD88F"
+        color = "#FF6B6B" if error else "#4BF2A6"
         self.feedback_label.setStyleSheet(f"color: {color};")
         self.feedback_label.setText(text)
 
     def set_connection_state(self, connected, message):
-        color = "#7BD88F" if connected else "#E9A34F"
+        color = "#4BF2A6" if connected else "#FFB347"
         self.connection_label.setStyleSheet(f"color: {color};")
         self.connection_label.setText(f"● {message}")
 

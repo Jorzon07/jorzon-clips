@@ -72,9 +72,10 @@ src/
     editor.py                    Editor manual y línea de tiempo
     library.py                   Grabaciones y «Mis clips»
     geometry.py                  Tamaño y posición de la ventana
-    style.py, constants.py       Tema oscuro y constantes
+    style.py, constants.py       Tema «Galería de Shorts» y constantes
   presentation/pages/          Inicio, Clips automáticos, Configuración
   presentation/dialogs/        Revisar subtítulos y vista previa del Short
+  presentation/widgets/        Tarjetas de clips, medidores de audio, línea de tiempo
   domain/models/               Grabación, clip, clip automático, marcador
   domain/services/             Detector por audio, puntuación, subtítulos, gustos…
   application/                 Trabajadores en segundo plano y puente con OBS

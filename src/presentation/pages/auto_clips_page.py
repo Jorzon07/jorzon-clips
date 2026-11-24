@@ -1,15 +1,17 @@
-
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QGuiApplication, QIcon
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QComboBox,
+    QButtonGroup,
+    QFrame,
     QHBoxLayout,
     QLabel,
+    QListView,
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -22,29 +24,22 @@ from src.domain.models.auto_clip import (
     STATUS_KEPT,
     STATUS_PENDING,
 )
+from src.presentation.pages.clip_info import card_info, clip_title, has_short, needs_review
+from src.presentation.widgets.audio_meters import AudioMeters
+from src.presentation.widgets.clip_cards import INFO_ROLE, ClipCardDelegate
 
 
+# (texto de la pestaña, qué clips entran)
 FILTERS = [
-    ("Buenos", {STATUS_KEPT}),
-    ("Pendientes de analizar", {STATUS_PENDING, STATUS_ANALYZING}),
-    ("Descartados", {STATUS_DISCARDED, STATUS_ERROR}),
-    ("Todos", None),
+    ("Por revisar", needs_review),
+    ("Buenos", lambda clip: clip.status == STATUS_KEPT),
+    ("Con Short", lambda clip: clip.status == STATUS_KEPT and has_short(clip)),
+    ("Analizando", lambda clip: clip.status in (STATUS_PENDING, STATUS_ANALYZING)),
+    ("Descartados", lambda clip: clip.status in (STATUS_DISCARDED, STATUS_ERROR)),
+    ("Todos", lambda clip: True),
 ]
 
-STATUS_TEXT = {
-    STATUS_PENDING: "En cola",
-    STATUS_ANALYZING: "Analizando…",
-    STATUS_KEPT: "Bueno",
-    STATUS_DISCARDED: "Descartado",
-    STATUS_ERROR: "Error",
-}
-
-
-def _format_seconds(value):
-    total = int(value or 0)
-    minutes, seconds = divmod(total, 60)
-    return f"{minutes:02}:{seconds:02}"
-
+CARD_SIZE = QSize(196, 330)
 
 class AutoClipsPage(QWidget):
     """Clips que la app guardó sola durante el directo."""
@@ -61,45 +56,87 @@ class AutoClipsPage(QWidget):
         self._thumbnails = {}
         # Con la limpieza activada, "Descartar" borra el clip.
         self._delete_mode = False
+        self._filter = 0
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(30, 25, 30, 25)
-        layout.setSpacing(12)
+        layout.setContentsMargins(30, 26, 30, 20)
+        layout.setSpacing(14)
 
+        # Encabezado: título y estado de la detección.
+        header = QHBoxLayout()
         title = QLabel("Clips automáticos")
         title.setObjectName("page_title")
-
-        description = QLabel(
+        title.setToolTip(
             "La app escucha tu micro y el audio del juego durante el "
             "directo y guarda los momentos fuertes. Whisper los transcribe "
-            "y Gemini decide cuáles valen para redes. Abre uno para "
-            "ajustar el recorte y exportarlo."
+            "y Gemini decide cuáles valen para redes."
         )
-        description.setObjectName("muted")
-        description.setWordWrap(True)
+        self.live_label = QLabel("● Sin conexión con OBS")
+        self.live_label.setObjectName("pill")
+        self.live_label.setMaximumWidth(560)
+        header.addWidget(title)
+        header.addStretch()
+        header.addWidget(self.live_label)
 
-        self.live_label = QLabel("● Detección automática: sin conexión con OBS")
-        self.live_label.setStyleSheet("color: #E9A34F;")
-        self.live_label.setWordWrap(True)
-
-        self.vod_label = QLabel("")
-        self.vod_label.setStyleSheet("color: #8AB4F8;")
-        self.vod_label.setWordWrap(True)
-        self.vod_label.hide()
-
+        # Audio en vivo.
+        audio_card = QFrame()
+        audio_card.setObjectName("glass")
+        audio_layout = QHBoxLayout(audio_card)
+        audio_layout.setContentsMargins(18, 12, 18, 12)
+        audio_layout.setSpacing(20)
+        audio_title = QVBoxLayout()
+        audio_title.setSpacing(2)
+        audio_heading = QLabel("<b>Audio en vivo</b>")
         self.queue_label = QLabel("")
         self.queue_label.setObjectName("muted")
         self.queue_label.setWordWrap(True)
+        self.queue_label.setMaximumWidth(210)
+        audio_title.addWidget(audio_heading)
+        audio_title.addWidget(self.queue_label)
+        self.meters = AudioMeters()
+        legend = QLabel("La línea rosa es el\numbral para guardar\nun clip")
+        legend.setObjectName("muted")
+        audio_layout.addLayout(audio_title)
+        audio_layout.addWidget(self.meters, 1)
+        audio_layout.addWidget(legend)
 
-        actions = QHBoxLayout()
+        self.vod_label = QLabel("")
+        self.vod_label.setObjectName("tip")
+        self.vod_label.setWordWrap(True)
+        self.vod_label.hide()
 
-        self.filter_combo = QComboBox()
-        for label, _ in FILTERS:
-            self.filter_combo.addItem(label)
-        self.filter_combo.currentIndexChanged.connect(self._render)
+        # Pestañas de filtro.
+        tabs = QHBoxLayout()
+        tabs.setSpacing(8)
+        self._tab_group = QButtonGroup(self)
+        self._tabs = []
+        for index, (label, _) in enumerate(FILTERS):
+            button = QPushButton(label)
+            button.setObjectName("tab")
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._tab_group.addButton(button, index)
+            self._tabs.append(button)
+            tabs.addWidget(button)
+        self._tabs[0].setChecked(True)
+        self._tab_group.idClicked.connect(self._set_filter)
+        tabs.addStretch()
 
-        self.open_button = QPushButton("Abrir en el editor")
+        # Barra del clip seleccionado.
+        self.selection_bar = QFrame()
+        self.selection_bar.setObjectName("glass")
+        bar = QHBoxLayout(self.selection_bar)
+        bar.setContentsMargins(14, 8, 10, 8)
+        bar.setSpacing(8)
+        self.selection_label = QLabel("Elige un clip")
+        self.selection_label.setObjectName("muted")
+        self.selection_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+
+        self.open_button = QPushButton("✂ Editor")
         self.open_button.setObjectName("primary")
+        self.open_button.setToolTip("Abrir en el editor para ajustar el recorte")
         self.open_button.clicked.connect(self._open_selected)
 
         self.short_button = QPushButton("Crear Short")
@@ -109,11 +146,11 @@ class AutoClipsPage(QWidget):
         )
         self.short_button.clicked.connect(self._request_short)
 
-        self.play_short_button = QPushButton("Ver Short")
+        self.play_short_button = QPushButton("▶ Ver Short")
         self.play_short_button.setObjectName("secondary")
         self.play_short_button.clicked.connect(self._open_short)
 
-        self.like_button = QPushButton("👍 Me gusta")
+        self.like_button = QPushButton("♥ Me gusta")
         self.like_button.setObjectName("secondary")
         self.like_button.setToolTip(
             "Enseña a la IA qué clips te gustan. Si borras uno bueno, "
@@ -121,7 +158,7 @@ class AutoClipsPage(QWidget):
         )
         self.like_button.clicked.connect(self._request_like)
 
-        self.copy_button = QPushButton("Copiar texto")
+        self.copy_button = QPushButton("Copiar")
         self.copy_button.setObjectName("secondary")
         self.copy_button.setToolTip(
             "Copia el título, la descripción y los hashtags para pegarlos "
@@ -133,19 +170,26 @@ class AutoClipsPage(QWidget):
         self.discard_button.setObjectName("secondary")
         self.discard_button.clicked.connect(self._toggle_discard)
 
-        actions.addWidget(QLabel("Mostrar:"))
-        actions.addWidget(self.filter_combo)
-        actions.addStretch()
-        actions.addWidget(self.open_button)
-        actions.addWidget(self.short_button)
-        actions.addWidget(self.play_short_button)
-        actions.addWidget(self.copy_button)
-        actions.addWidget(self.like_button)
-        actions.addWidget(self.discard_button)
+        bar.addWidget(self.selection_label, 1)
+        for button in (
+            self.discard_button, self.copy_button, self.play_short_button,
+            self.short_button, self.like_button, self.open_button,
+        ):
+            bar.addWidget(button)
 
+        # Cuadrícula de tarjetas verticales.
         self.list = QListWidget()
-        self.list.setIconSize(QSize(120, 68))
-        self.list.setSpacing(5)
+        self.list.setObjectName("cards")
+        self.list.setViewMode(QListView.ViewMode.IconMode)
+        self.list.setResizeMode(QListView.ResizeMode.Adjust)
+        self.list.setMovement(QListView.Movement.Static)
+        self.list.setUniformItemSizes(True)
+        self.list.setSpacing(6)
+        self.list.setMouseTracking(True)
+        self.list.setVerticalScrollMode(QListView.ScrollMode.ScrollPerPixel)
+        self._delegate = ClipCardDelegate(CARD_SIZE, self.list)
+        self._delegate.action_clicked.connect(self._on_card_action)
+        self.list.setItemDelegate(self._delegate)
         self.list.itemDoubleClicked.connect(lambda _: self._open_selected())
         self.list.currentItemChanged.connect(lambda *_: self._update_buttons())
 
@@ -157,12 +201,11 @@ class AutoClipsPage(QWidget):
         self.empty_label.setWordWrap(True)
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        layout.addWidget(title)
-        layout.addWidget(description)
-        layout.addWidget(self.live_label)
+        layout.addLayout(header)
+        layout.addWidget(audio_card)
         layout.addWidget(self.vod_label)
-        layout.addWidget(self.queue_label)
-        layout.addLayout(actions)
+        layout.addLayout(tabs)
+        layout.addWidget(self.selection_bar)
         layout.addWidget(self.empty_label, 1)
         layout.addWidget(self.list, 1)
 
@@ -177,12 +220,15 @@ class AutoClipsPage(QWidget):
 
     def set_delete_mode(self, enabled):
         self._delete_mode = bool(enabled)
-        self._update_buttons()
+        self._render()
 
     def set_live_status(self, text, active):
-        color = "#7BD88F" if active else "#E9A34F"
-        self.live_label.setStyleSheet(f"color: {color};")
+        color = "#4BF2A6" if active else "#FFB347"
+        self.live_label.setStyleSheet(f"QLabel#pill {{ color: {color}; }}")
         self.live_label.setText(text)
+
+    def set_audio_levels(self, audio):
+        self.meters.set_levels(audio)
 
     def set_vod_status(self, text):
         self.vod_label.setText(f"🎞 {text}" if text else "")
@@ -195,60 +241,43 @@ class AutoClipsPage(QWidget):
         item = self.list.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
+    def select_clip(self, clip_id):
+        for row in range(self.list.count()):
+            item = self.list.item(row)
+            if item.data(Qt.ItemDataRole.UserRole) == clip_id:
+                self.list.setCurrentItem(item)
+                return True
+        return False
+
     # ------------------------------------------------------------------
+
+    def _set_filter(self, index):
+        self._filter = index
+        self._render()
 
     def _render(self):
         selected = self.selected_id()
-        statuses = FILTERS[self.filter_combo.currentIndex()][1]
+        accepts = FILTERS[self._filter][1]
 
-        self.list.clear()
+        for index, (label, test) in enumerate(FILTERS):
+            count = sum(1 for clip in self._clips if test(clip))
+            self._tabs[index].setText(f"{label}  {count}" if count else label)
 
-        visible = [
-            clip for clip in self._clips
-            if statuses is None or clip.status in statuses
-        ]
-
-        if self.filter_combo.currentIndex() == 0:
+        visible = [clip for clip in self._clips if accepts(clip)]
+        if self._filter in (0, 1, 2):
             visible.sort(key=lambda clip: clip.score or 0, reverse=True)
 
+        self.list.clear()
         for clip in visible:
-            name = Path(clip.recording_path).name
-            score = f"★ {clip.score:.0f}" if clip.score is not None else "★ –"
-            status = STATUS_TEXT.get(clip.status, clip.status)
-
-            short = " · 🎬 Short listo" if clip.short_path and Path(clip.short_path).is_file() else ""
-            liked = " · 👍" if clip.feedback == "bueno" else ""
-            lines = [f"{score} · {status}{short}{liked} · {name}"]
-            if clip.title:
-                lines.insert(0, clip.title)
-            if clip.hashtags:
-                lines.insert(1, clip.hashtags)
-
-            if clip.suggested_start is not None:
-                lines.append(
-                    f"Recorte propuesto {_format_seconds(clip.suggested_start)}"
-                    f" – {_format_seconds(clip.suggested_end)}"
-                    + (f" · {clip.reasons[:160]}" if clip.reasons else "")
-                )
-            elif clip.error:
-                lines.append(f"Error: {clip.error[:120]}")
-
-            if clip.transcript:
-                text = clip.transcript
-                if len(text) > 110:
-                    text = text[:107] + "…"
-                lines.append(f"“{text}”")
-
-            item = QListWidgetItem("\n".join(lines))
+            item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, clip.id)
-            item.setSizeHint(QSize(0, 90 + 18 * bool(clip.title) + 18 * bool(clip.hashtags)))
-
-            thumbnail = self._thumbnails.get(clip.recording_path)
-            if thumbnail and Path(thumbnail).is_file():
-                item.setIcon(QIcon(thumbnail))
-
+            item.setData(
+                INFO_ROLE,
+                card_info(clip, self._thumbnails, self._delete_mode),
+            )
+            item.setSizeHint(CARD_SIZE)
+            item.setToolTip(self._tooltip(clip))
             self.list.addItem(item)
-
             if clip.id == selected:
                 self.list.setCurrentItem(item)
 
@@ -256,12 +285,43 @@ class AutoClipsPage(QWidget):
         self.list.setVisible(bool(visible))
         self._update_buttons()
 
+    @staticmethod
+    def _tooltip(clip):
+        lines = [clip_title(clip)]
+        if clip.hashtags:
+            lines.append(clip.hashtags)
+        if clip.reasons:
+            lines.append(clip.reasons[:200])
+        if clip.error:
+            lines.append(f"Error: {clip.error[:160]}")
+        if clip.transcript:
+            text = clip.transcript
+            lines.append(f"“{text[:140]}{'…' if len(text) > 140 else ''}”")
+        return "\n".join(lines)
+
+    def _on_card_action(self, clip_id, action):
+        self.select_clip(clip_id)
+        if action == "edit":
+            self.open_requested.emit(clip_id)
+        elif action == "like":
+            self.like_requested.emit(clip_id)
+        elif action == "short":
+            self._open_short()
+        elif action == "discard":
+            self.discard_requested.emit(clip_id, True)
+        elif action == "restore":
+            self.discard_requested.emit(clip_id, False)
+
     def _selected_clip(self):
         clip_id = self.selected_id()
         return next((clip for clip in self._clips if clip.id == clip_id), None)
 
     def _update_buttons(self):
         clip = self._selected_clip()
+        self.selection_label.setText(
+            f"Seleccionado: <b style='color:white'>{clip_title(clip)}</b>"
+            if clip else "Elige un clip para ver más opciones"
+        )
         self.open_button.setEnabled(clip is not None)
         self.short_button.setEnabled(clip is not None)
         self.play_short_button.setEnabled(
@@ -279,7 +339,7 @@ class AutoClipsPage(QWidget):
         self.like_button.setEnabled(
             clip is not None and not liked and clip.status == STATUS_KEPT
         )
-        self.like_button.setText("👍 Te gusta" if liked else "👍 Me gusta")
+        self.like_button.setText("♥ Te gusta" if liked else "♥ Me gusta")
 
         if clip is not None and clip.status in (STATUS_DISCARDED, STATUS_ERROR):
             self.discard_button.setText("Recuperar")
@@ -306,8 +366,7 @@ class AutoClipsPage(QWidget):
             publish_text(clip.title, clip.description, clip.hashtags)
         )
         self.copy_button.setText("¡Copiado!")
-        from PySide6.QtCore import QTimer
-        QTimer.singleShot(1500, lambda: self.copy_button.setText("Copiar texto"))
+        QTimer.singleShot(1500, lambda: self.copy_button.setText("Copiar"))
 
     def _request_like(self):
         clip_id = self.selected_id()

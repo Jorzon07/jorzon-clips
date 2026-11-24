@@ -9,7 +9,7 @@ from PySide6.QtGui import (
     QShortcut,
     QKeySequence,
 )
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QSize, Qt, QUrl
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -26,11 +26,16 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QScrollArea,
     QScrollBar,
+    QButtonGroup,
+    QGridLayout,
+    QSizePolicy,
+    QToolButton,
 )
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from src.application.clip_export_worker import ClipExportWorker
 from src.presentation.widgets.timeline_widget import TimelineWidget
+from src.presentation.widgets.format_icons import format_icon
 from src.application.timeline_thumbnail_worker import (
     TimelineThumbnailWorker
 )
@@ -72,9 +77,9 @@ class EditorMixin:
         description.setObjectName("muted")
 
         self.player_video = QVideoWidget()
-        self.player_video.setMinimumSize(480, 240)
+        self.player_video.setMinimumSize(320, 200)
         self.player_video.setStyleSheet(
-            "background-color: #000000; border-radius: 8px;"
+            "background-color: #000000; border-radius: 16px;"
         )
 
         # Configuración del reproductor
@@ -140,11 +145,6 @@ class EditorMixin:
         )
 
         # Control de volumen
-        volume_layout = QHBoxLayout()
-
-        volume_label = QLabel("Volumen")
-        volume_label.setObjectName("muted")
-
         self.volume_slider = QSlider(Qt.Orientation.Horizontal)
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(70)
@@ -153,9 +153,6 @@ class EditorMixin:
             lambda value: self.audio_output.setVolume(value / 100)
         )
 
-        volume_layout.addStretch()
-        volume_layout.addWidget(volume_label)
-        volume_layout.addWidget(self.volume_slider)
 
         # Información de la grabación
         self.player_recording_label = QLabel(
@@ -278,17 +275,16 @@ class EditorMixin:
             self.export_clip
         )
 
+        for widget in (self.trim_start, self.trim_end):
+            widget.setMinimumWidth(104)
+        for widget in (mark_start_button, mark_end_button):
+            widget.setMinimumWidth(100)
         trim_layout.addWidget(self.trim_start)
         trim_layout.addWidget(mark_start_button)
         trim_layout.addWidget(self.trim_end)
         trim_layout.addWidget(mark_end_button)
-        trim_layout.addWidget(export_button)
 
         # Configuración del formato de exportación
-        export_options = QHBoxLayout()
-
-        format_label = QLabel("Formato:")
-        format_label.setObjectName("muted")
 
         self.export_format_combo = QComboBox()
         self.export_format_combo.addItem(
@@ -310,16 +306,8 @@ class EditorMixin:
         )
         self.gpu_export_checkbox.setChecked(True)
 
-        export_options.addWidget(format_label)
-        export_options.addWidget(self.export_format_combo, 1)
-        export_options.addWidget(self.gpu_export_checkbox)
 
         # Marcadores creados durante el directo
-        markers_layout = QHBoxLayout()
-
-        markers_label = QLabel("Marcadores:")
-        markers_label.setObjectName("muted")
-
         self.markers_combo = QComboBox()
         self.markers_combo.setEnabled(False)
         self.markers_combo.addItem("Sin marcadores")
@@ -335,39 +323,8 @@ class EditorMixin:
             self.select_marker_fragment
         )
 
-        markers_layout.addWidget(markers_label)
-        markers_layout.addWidget(self.markers_combo, 1)
-        markers_layout.addWidget(self.use_marker_button)
-
-        # Encabezado
-        layout.addWidget(title)
-        layout.addWidget(description)
-
-        # Reproductor
-        layout.addWidget(self.player_video, 1)
-
-        # Controles de reproducción
-        layout.addLayout(controls)
-        layout.addLayout(volume_layout)
-        layout.addWidget(self.player_recording_label)
-
-        # Línea de tiempo
-        layout.addWidget(self.timeline)
-
-        layout.addLayout(timeline_tools)
-        layout.addWidget(self.timeline_scroll)
-
-        # Herramientas de recorte
-        layout.addWidget(trim_title)
-        layout.addLayout(markers_layout)
-        layout.addLayout(trim_layout)
-
-        # Configuración de exportación
-        layout.addLayout(export_options)
 
         # Estado de exportación
-        export_status_layout = QHBoxLayout()
-
         self.export_progress = QProgressBar()
         self.export_progress.setRange(0, 100)
         self.export_progress.setValue(0)
@@ -384,14 +341,136 @@ class EditorMixin:
             self.cancel_clip_export
         )
 
-        export_status_layout.addWidget(
-            self.export_progress, 1
+        # Formato como tarjetas con dibujo (el combo queda oculto y es
+        # el que lee la exportación).
+        self.format_tiles = QWidget()
+        self.format_tiles.setObjectName("transparent")
+        self.export_format_combo.setParent(self.format_tiles)
+        self.export_format_combo.hide()
+        tiles = QGridLayout(self.format_tiles)
+        tiles.setContentsMargins(0, 0, 0, 0)
+        tiles.setSpacing(8)
+        self.format_group = QButtonGroup(self.format_tiles)
+        for index, (kind, text) in enumerate((
+            ("horizontal", "Horizontal 16:9"),
+            ("crop", "Vertical recorte"),
+            ("blur", "Fondo desenfocado"),
+            ("camera", "Cámara arriba"),
+        )):
+            tile = QToolButton()
+            tile.setText(text)
+            tile.setIcon(format_icon(kind))
+            tile.setIconSize(QSize(52, 36))
+            tile.setToolButtonStyle(
+                Qt.ToolButtonStyle.ToolButtonTextUnderIcon
+            )
+            tile.setSizePolicy(
+                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+            )
+            tile.setObjectName("format")
+            tile.setCheckable(True)
+            tile.setCursor(Qt.CursorShape.PointingHandCursor)
+            tile.setToolTip(self.export_format_combo.itemText(index))
+            self.format_group.addButton(tile, index)
+            tiles.addWidget(tile, index // 2, index % 2)
+        self.format_group.button(0).setChecked(True)
+        self.format_group.idClicked.connect(
+            self.export_format_combo.setCurrentIndex
         )
-        export_status_layout.addWidget(
-            self.cancel_export_button
+        self.export_format_combo.currentIndexChanged.connect(
+            lambda index: self.format_group.button(index).setChecked(True)
+            if self.format_group.button(index) else None
         )
 
-        layout.addLayout(export_status_layout)
+        self.gpu_export_checkbox.setText("Usar GPU NVIDIA (NVENC)")
+        self.gpu_export_checkbox.setObjectName("toggle")
+        self.gpu_export_checkbox.setLayoutDirection(
+            Qt.LayoutDirection.RightToLeft
+        )
+
+        export_button.setObjectName("big")
+        self.play_button.setMinimumWidth(110)
+
+        def glass(*widgets, caption=None):
+            frame = QFrame()
+            frame.setObjectName("glass")
+            box = QVBoxLayout(frame)
+            box.setContentsMargins(16, 14, 16, 14)
+            box.setSpacing(10)
+            if caption:
+                label = QLabel(caption.upper())
+                label.setObjectName("caps")
+                box.addWidget(label)
+            for item in widgets:
+                if isinstance(item, QWidget):
+                    box.addWidget(item)
+                else:
+                    box.addLayout(item)
+            return frame
+
+        # Encabezado
+        header = QHBoxLayout()
+        header.addWidget(title)
+        header.addStretch()
+        self.player_recording_label.setObjectName("pill")
+        self.player_recording_label.setMaximumWidth(520)
+        header.addWidget(self.player_recording_label)
+        layout.addLayout(header)
+
+        columns = QHBoxLayout()
+        columns.setSpacing(22)
+        left = QVBoxLayout()
+        left.setSpacing(12)
+
+        # Reproductor y controles
+        left.addWidget(self.player_video, 1)
+        controls.addWidget(QLabel("🔊"))
+        self.volume_slider.setMaximumWidth(80)
+        controls.addWidget(self.volume_slider)
+        left.addLayout(controls)
+
+        # Línea de tiempo y recorte
+        timeline_header = QHBoxLayout()
+        trim_title.setText("Fragmento")
+        timeline_hint = QLabel(
+            "Arrastra los bordes rosas para recortar · Alt+← / Alt+→ "
+            "fotograma a fotograma"
+        )
+        timeline_hint.setObjectName("muted")
+        timeline_hint.setWordWrap(True)
+        timeline_hint.setAlignment(Qt.AlignmentFlag.AlignRight)
+        timeline_header.addWidget(trim_title)
+        timeline_header.addStretch()
+        timeline_header.addWidget(timeline_hint, 1)
+        left.addWidget(glass(
+            timeline_header, self.timeline, timeline_tools,
+            self.timeline_scroll, trim_layout,
+        ))
+
+        # Panel derecho: formato, opciones, marcadores y exportar
+        right = QVBoxLayout()
+        right.setSpacing(14)
+        right.addWidget(glass(self.format_tiles, caption="Formato"))
+        right.addWidget(glass(self.gpu_export_checkbox, caption="Opciones"))
+        markers_box = QVBoxLayout()
+        markers_box.setSpacing(8)
+        markers_box.addWidget(self.markers_combo)
+        markers_box.addWidget(self.use_marker_button)
+        right.addWidget(glass(markers_box, caption="Marcadores"))
+        right.addStretch()
+        right.addWidget(self.export_progress)
+        right.addWidget(self.cancel_export_button)
+        right.addWidget(export_button)
+
+        right_widget = QWidget()
+        right_widget.setObjectName("transparent")
+        right_widget.setFixedWidth(240)
+        right_widget.setLayout(right)
+        right.setContentsMargins(0, 0, 0, 0)
+
+        columns.addLayout(left, 1)
+        columns.addWidget(right_widget)
+        layout.addLayout(columns, 1)
 
         # Eventos del reproductor
         self.media_player.positionChanged.connect(
@@ -559,6 +638,7 @@ class EditorMixin:
             return
 
         self.export_format_combo.setEnabled(False)
+        self.format_tiles.setEnabled(False)
         self.gpu_export_checkbox.setEnabled(False)
 
         self.export_worker = ClipExportWorker(
@@ -675,6 +755,7 @@ class EditorMixin:
 
         self.export_progress.setVisible(False)
         self.export_format_combo.setEnabled(True)
+        self.format_tiles.setEnabled(True)
         self.gpu_export_checkbox.setEnabled(True)
 
     def toggle_playback(self):

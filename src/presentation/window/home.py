@@ -32,7 +32,33 @@ class HomeMixin:
             lambda: self.navigate(PAGE_AUTO)
         )
         self.home_page.setup_requested.connect(self.open_setup_section)
+        self.home_page.discard_requested.connect(
+            lambda clip_id, discard: self.set_auto_clip_discarded(
+                clip_id, discard
+            )
+        )
+        self.home_page.like_requested.connect(
+            lambda clip_id: self.like_auto_clip(clip_id)
+        )
+        self.home_page.short_preview_requested.connect(
+            self.open_short_preview
+        )
         return self.home_page
+
+    def open_short_preview(self, clip_id):
+        clip = self.auto_clip_repository.get(clip_id)
+        if clip is None or not clip.short_path or not Path(clip.short_path).is_file():
+            self.open_auto_clip(clip_id)
+            return
+        from src.domain.services.publish import publish_text
+        from src.presentation.dialogs.short_preview import ShortPreviewDialog
+
+        ShortPreviewDialog(
+            clip.short_path,
+            title=clip.title,
+            text=publish_text(clip.title, clip.description, clip.hashtags),
+            parent=self,
+        ).exec()
 
     def update_statistics(self):
         """Actualizar los números y la lista de la página de Inicio."""
@@ -49,10 +75,15 @@ class HomeMixin:
             1 for clip in clips
             if clip.status in (STATUS_PENDING, STATUS_ANALYZING)
         )
-        self.home_page.set_stats(len(good), shorts, queue)
+        review = sorted(
+            (clip for clip in good if clip.feedback != "bueno"),
+            key=lambda clip: clip.score or 0, reverse=True,
+        )
+        self.home_page.set_stats(len(review), len(good), shorts, queue)
 
         thumbnails = {rec.path: rec.thumbnail_path for rec in self.recordings}
-        self.home_page.set_recent_clips(good, thumbnails)
+        self.home_page.set_clips(review, good, thumbnails)
+        self.update_review_badge(len(review))
 
     def update_setup_status(self, status=None):
         """Lista de comprobación de Inicio."""

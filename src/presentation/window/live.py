@@ -84,6 +84,7 @@ class LiveObsMixin:
         self.refresh_auto_clips()
 
         self.auto_clips_page.set_delete_mode(self.settings.delete_discarded)
+        self.home_page.set_delete_mode(self.settings.delete_discarded)
         self.purge_discarded_clips()
 
         self.settings_page.saved.connect(self.on_settings_saved)
@@ -132,6 +133,7 @@ class LiveObsMixin:
         self.settings = settings
         self.obs_controller.configure_auto(settings)
         self.auto_clips_page.set_delete_mode(settings.delete_discarded)
+        self.home_page.set_delete_mode(settings.delete_discarded)
         self.purge_discarded_clips()
         self.update_setup_status()
         hotkey_problem = self.apply_hotkeys()
@@ -184,6 +186,7 @@ class LiveObsMixin:
         if not connected:
             self.replay_button.hide()
             self.obs_detail_label.setText("")
+            self.obs_status_label.setToolTip("OBS no conectado")
 
     def on_obs_connection_changed(self, connected, message):
         self.update_obs_controls(connected)
@@ -193,19 +196,22 @@ class LiveObsMixin:
         self.settings_page.set_connection_state(connected, message)
 
         if connected:
-            self.obs_status_label.setText("● OBS: Conectado")
+            self.obs_status_label.setText("● OBS")
             self.obs_status_label.setStyleSheet(
-                "color: #7BD88F; font-size: 12px;"
+                "color: #4BF2A6; font-size: 11px; font-weight: bold;"
             )
+            self.home_page.set_obs_status("● OBS conectado", True)
             self.show_obs_message(message)
         else:
             self.auto_clips_page.set_live_status(
-                "● Detección automática: sin conexión con OBS", False
+                "● Sin conexión con OBS", False
             )
-            self.obs_status_label.setText("● OBS: No conectado")
+            self.auto_clips_page.set_audio_levels({})
+            self.obs_status_label.setText("● OBS")
             self.obs_status_label.setStyleSheet(
-                "color: #E9A34F; font-size: 12px;"
+                "color: #FFB347; font-size: 11px; font-weight: bold;"
             )
+            self.home_page.set_obs_status("● OBS no conectado", False)
 
     def on_obs_status_changed(self, status):
         details = []
@@ -232,6 +238,20 @@ class LiveObsMixin:
             details.append("Clips automáticos activos")
 
         self.obs_detail_label.setText("\n".join(details))
+        self.obs_status_label.setToolTip(
+            "OBS conectado\n" + "\n".join(details)
+        )
+        pill = "● OBS en vivo"
+        seconds = (getattr(self, "obs_audio_setup", None) or {}).get(
+            "replay_seconds"
+        )
+        if status.get("replay_active"):
+            pill += f" · Replay {seconds} s" if seconds else " · Replay activo"
+        elif status.get("replay_available"):
+            pill += " · Replay detenido"
+        if status.get("recording"):
+            pill += " · Grabando"
+        self.home_page.set_obs_status(pill, bool(status.get("replay_active")))
         self.update_setup_status(status)
         self.update_live_detection(status)
 

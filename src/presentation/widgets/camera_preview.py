@@ -42,7 +42,7 @@ class CameraPreview(QWidget):
         painter.fillRect(vertical, QColor("#000000"))
 
         if self._pixmap is None:
-            painter.setPen(QColor("#9298A5"))
+            painter.setPen(QColor("#B7AEDB"))
             painter.drawText(
                 frame, Qt.AlignmentFlag.AlignCenter,
                 "Sin imagen: importa una grabación"
@@ -54,7 +54,7 @@ class CameraPreview(QWidget):
         painter.drawPixmap(frame, self._pixmap, source)
 
         if not self._rect:
-            painter.setPen(QColor("#9298A5"))
+            painter.setPen(QColor("#B7AEDB"))
             painter.drawText(
                 vertical, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
                 "Sin cámara:\nfondo\ndesenfocado"
@@ -65,7 +65,7 @@ class CameraPreview(QWidget):
         x, y, w, h = self._rect
 
         # Marcar la cámara sobre el fotograma.
-        painter.setPen(QPen(QColor("#F28C28"), 2))
+        painter.setPen(QPen(QColor("#FF4FA3"), 2))
         painter.drawRect(QRectF(
             frame.x() + x * frame.width(), frame.y() + y * frame.height(),
             w * frame.width(), h * frame.height(),
@@ -88,7 +88,7 @@ class CameraPreview(QWidget):
         painter.drawPixmap(game_target, self._pixmap, QRectF(game.x, game.y, game.w, game.h))
 
         # Línea donde irán los subtítulos.
-        painter.setPen(QPen(QColor("#FFD43B"), 1, Qt.PenStyle.DashLine))
+        painter.setPen(QPen(QColor("#FFE14F"), 1, Qt.PenStyle.DashLine))
         painter.drawLine(
             int(vertical.left()), int(game_target.top()),
             int(vertical.right()), int(game_target.top()),

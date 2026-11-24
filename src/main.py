@@ -3,7 +3,7 @@ import sys
 import threading
 from src.application.recording_service import RecordingService
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
-    QWidget,
 )
 
 from src.infrastructure.media.clip_service import ClipService
@@ -44,6 +43,7 @@ from src.presentation.window.home import HomeMixin
 from src.presentation.window.library import LibraryMixin
 from src.presentation.window.live import LiveObsMixin
 from src.presentation.window.style import STYLE
+from src.presentation.widgets.backdrop import Backdrop
 from src.presentation.window.constants import (
     APP_NAME,
     PAGE_AUTO,
@@ -133,101 +133,111 @@ class JorzonClips(
 
     def setup_ui(self):
 
-        central = QWidget()
+        central = Backdrop()
         central.setObjectName("central")
 
         root = QHBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Sidebar
+        # Barra lateral de iconos.
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(220)
+        sidebar.setFixedWidth(78)
 
         side_layout = QVBoxLayout(sidebar)
-        side_layout.setContentsMargins(16, 25, 16, 20)
+        side_layout.setContentsMargins(0, 20, 0, 18)
+        side_layout.setSpacing(10)
+        center = Qt.AlignmentFlag.AlignHCenter
 
-        brand = QLabel("JORZON CLIPS")
-        brand.setObjectName("brand")
-
-        subtitle = QLabel("AI GAMING STUDIO")
-        subtitle.setObjectName("muted")
-
-        side_layout.addWidget(brand)
-        side_layout.addWidget(subtitle)
-        side_layout.addSpacing(35)
+        logo = QLabel("J")
+        logo.setObjectName("logo")
+        logo.setFixedSize(42, 42)
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        logo.setToolTip(f"{APP_NAME} · v0.1.0")
+        side_layout.addWidget(logo, 0, center)
+        side_layout.addSpacing(18)
 
         self.pages = QStackedWidget()
 
         navigation = [
-            ("Inicio", PAGE_HOME),
-            ("Clips automáticos", PAGE_AUTO),
-            ("Mis clips y Shorts", PAGE_CLIPS),
-            ("Grabaciones", PAGE_RECORDINGS),
-            ("Editor", PAGE_EDITOR),
-            ("Configuración", PAGE_SETTINGS),
+            ("⌂", "Inicio", PAGE_HOME),
+            ("✦", "Clips automáticos", PAGE_AUTO),
+            ("▶", "Mis clips y Shorts", PAGE_CLIPS),
+            ("◉", "Grabaciones", PAGE_RECORDINGS),
+            ("✂", "Editor", PAGE_EDITOR),
+            ("⚙", "Configuración", PAGE_SETTINGS),
         ]
 
         self.nav_buttons = []
 
-        for name, index in navigation:
+        for icon, name, index in navigation:
 
-            button = QPushButton(name)
+            button = QPushButton(icon)
             button.setObjectName("nav")
+            button.setToolTip(name)
+            button.setAccessibleName(name)
             button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setProperty("page_index", index)
             button.clicked.connect(
                 lambda checked=False, i=index: self.navigate(i)
             )
 
-            side_layout.addWidget(button)
+            side_layout.addWidget(button, 0, center)
             self.nav_buttons.append(button)
+
+            if index == PAGE_AUTO:
+                # Número de clips por revisar, encima del icono.
+                self.review_badge = QLabel("", button)
+                self.review_badge.setObjectName("badge")
+                self.review_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.review_badge.setFixedSize(16, 16)
+                self.review_badge.move(28, 2)
+                self.review_badge.hide()
 
         side_layout.addStretch()
 
         # Controles en vivo de OBS
-        self.clip_now_button = QPushButton("● Clip ahora")
-        self.clip_now_button.setObjectName("primary")
-        self.clip_now_button.setToolTip(
-            "Guarda los últimos segundos del Replay Buffer de OBS"
-        )
-        self.clip_now_button.clicked.connect(self.obs_save_clip_now)
-
-        self.marker_button = QPushButton("Añadir marcador")
-        self.marker_button.setObjectName("secondary")
-        self.marker_button.setToolTip(
-            "Marca este momento de la grabación en curso"
-        )
-        self.marker_button.clicked.connect(self.obs_add_marker)
-
-        self.replay_button = QPushButton("Iniciar Replay Buffer")
-        self.replay_button.setObjectName("secondary")
+        self.replay_button = QPushButton("⏺")
+        self.replay_button.setObjectName("round")
+        self.replay_button.setToolTip("Iniciar Replay Buffer en OBS")
         self.replay_button.clicked.connect(
             self.obs_controller.start_replay_buffer
         )
         self.replay_button.hide()
 
-        self.obs_status_label = QLabel("● OBS: No conectado")
-        self.obs_status_label.setStyleSheet(
-            "color: #E9A34F; font-size: 12px;"
+        self.marker_button = QPushButton("⚑")
+        self.marker_button.setObjectName("round")
+        self.marker_button.setToolTip(
+            "Añadir marcador: marca este momento de la grabación en curso"
         )
-        self.obs_status_label.setWordWrap(True)
+        self.marker_button.clicked.connect(self.obs_add_marker)
 
+        self.clip_now_button = QPushButton("CLIP")
+        self.clip_now_button.setObjectName("clip_now")
+        self.clip_now_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.clip_now_button.setToolTip(
+            "Clip ahora: guarda los últimos segundos del Replay Buffer de OBS"
+        )
+        self.clip_now_button.clicked.connect(self.obs_save_clip_now)
+
+        self.obs_status_label = QLabel("● OBS")
+        self.obs_status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.obs_status_label.setStyleSheet(
+            "color: #FFB347; font-size: 11px; font-weight: bold;"
+        )
+        self.obs_status_label.setToolTip("OBS no conectado")
+
+        # El detalle (grabando, Replay Buffer…) va en el tooltip.
         self.obs_detail_label = QLabel("")
-        self.obs_detail_label.setObjectName("muted")
-        self.obs_detail_label.setWordWrap(True)
+        self.obs_detail_label.hide()
 
-        side_layout.addWidget(self.clip_now_button)
-        side_layout.addWidget(self.marker_button)
-        side_layout.addWidget(self.replay_button)
-        side_layout.addSpacing(8)
-        side_layout.addWidget(self.obs_status_label)
-        side_layout.addWidget(self.obs_detail_label)
-
-        version = QLabel("JORZON CLIPS · v0.1.0")
-        version.setObjectName("muted")
-        side_layout.addWidget(version)
+        side_layout.addWidget(self.replay_button, 0, center)
+        side_layout.addWidget(self.marker_button, 0, center)
+        side_layout.addSpacing(4)
+        side_layout.addWidget(self.clip_now_button, 0, center)
+        side_layout.addWidget(self.obs_status_label, 0, center)
 
         # Main pages
         self.pages.addWidget(self.create_dashboard())
@@ -260,6 +270,12 @@ class JorzonClips(
 
  
 
+
+    def update_review_badge(self, count):
+        if not hasattr(self, "review_badge"):
+            return
+        self.review_badge.setText(str(count) if count < 100 else "99")
+        self.review_badge.setVisible(count > 0)
 
     def navigate(self, index):
 
