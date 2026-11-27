@@ -48,3 +48,29 @@ def probe_duration(file_path):
     duration = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
 
     return duration if duration > 0 else None
+
+
+def probe_has_audio(file_path):
+    """True si el archivo tiene al menos una pista de audio.
+
+    Si no se puede leer, se supone que sí (es lo normal en una
+    grabación de OBS) para no perder el audio original."""
+    command = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-i", str(file_path)]
+
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+
+    output = result.stderr or ""
+    if "Stream #" not in output:
+        return True
+    return re.search(r"Stream #\S+.*: Audio:", output) is not None

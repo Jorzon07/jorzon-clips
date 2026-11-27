@@ -131,6 +131,7 @@ class LiveObsMixin:
             return
 
         self.settings = settings
+        self.apply_music_settings_to_editor(settings)
         self.obs_controller.configure_auto(settings)
         self.auto_clips_page.set_delete_mode(settings.delete_discarded)
         self.home_page.set_delete_mode(settings.delete_discarded)

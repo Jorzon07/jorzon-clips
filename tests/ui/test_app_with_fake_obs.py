@@ -52,7 +52,8 @@ class FakeTranscriber:
 VERDICT = {
     "score": 88, "keep": True, "category": "reaccion", "title": "No puede ser",
     "start": 0.5, "end": 11.0, "reason": "reacción clara",
-    "description": "Casi", "hashtags": ["#gaming"],
+    "description": "Casi", "hashtags": ["#gaming"], "mood": "gracioso",
+    "music": [{"style": "Música de circo", "search": "circus music"}],
 }
 
 
@@ -133,6 +134,10 @@ def test_un_grito_en_obs_acaba_en_short(app, tmp_path, monkeypatch):
         assert clip.status == "bueno"
         assert clip.title == "No puede ser"
         assert "#gaming" in clip.hashtags
+        assert clip.mood == "gracioso"
+        assert "circus music" in clip.music_json
+        publish = open(os.path.splitext(clip.short_path)[0] + ".txt", encoding="utf-8").read()
+        assert "#gaming" in publish and "(busca: circus music)" in publish
         assert window.home_page.recent_list.count() == 1
 
         # Descartar borra el vídeo, el Short y el registro.

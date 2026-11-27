@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from src.domain.services.publish import publish_text
+from src.domain.services.publish import music_ideas, music_text, publish_text
 from src.domain.models.auto_clip import (
     STATUS_ANALYZING,
     STATUS_DISCARDED,
@@ -292,6 +292,9 @@ class AutoClipsPage(QWidget):
             lines.append(clip.hashtags)
         if clip.reasons:
             lines.append(clip.reasons[:200])
+        music = music_text(music_ideas(clip))
+        if music:
+            lines.append(music)
         if clip.error:
             lines.append(f"Error: {clip.error[:160]}")
         if clip.transcript:
@@ -382,6 +385,7 @@ class AutoClipsPage(QWidget):
                 clip.short_path,
                 title=clip.title,
                 text=publish_text(clip.title, clip.description, clip.hashtags),
+                music=music_text(music_ideas(clip)),
                 parent=self,
             )
             dialog.exec()

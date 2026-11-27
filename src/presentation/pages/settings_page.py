@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -19,6 +20,10 @@ from PySide6.QtWidgets import (
 )
 
 from src.domain.services.vertical_layout import format_rect, parse_rect
+from src.infrastructure.media.background_music import (
+    AUDIO_FILE_FILTER,
+    pick_track,
+)
 from src.presentation.hotkeys.global_hotkeys import parse_hotkey
 from src.presentation.widgets.camera_preview import CameraPreview
 
@@ -400,6 +405,47 @@ class SettingsPage(QWidget):
         short_form.addRow("", self.camera_status_label)
         short_form.addRow("Vista previa", self.camera_preview)
 
+        # Música de fondo de los Shorts automáticos.
+        self.short_music_input = QLineEdit()
+        self.short_music_input.setPlaceholderText(
+            "Sin música (elige una canción o una carpeta)"
+        )
+        self.short_music_input.setClearButtonEnabled(True)
+        self.short_music_input.setToolTip(
+            "Con una carpeta, cada Short usa una canción al azar. Si dentro "
+            "hay subcarpetas epico, gracioso, tenso, emotivo y chill, la IA "
+            "elige el ambiente de cada clip y la canción sale de esa "
+            "subcarpeta."
+        )
+        music_file_button = QPushButton("Canción…")
+        music_file_button.setObjectName("secondary")
+        music_file_button.clicked.connect(self._choose_short_music_file)
+        music_folder_button = QPushButton("Carpeta…")
+        music_folder_button.setObjectName("secondary")
+        music_folder_button.clicked.connect(self._choose_short_music_folder)
+        music_row = QHBoxLayout()
+        music_row.addWidget(self.short_music_input, 1)
+        music_row.addWidget(music_file_button)
+        music_row.addWidget(music_folder_button)
+
+        self.music_volume_input = QSpinBox()
+        self.music_volume_input.setRange(0, 100)
+        self.music_volume_input.setSuffix(" %")
+        self.music_duck_check = QCheckBox(
+            "Bajar la música cuando hablo (también en el Editor)"
+        )
+        short_form.addRow("Música de fondo", music_row)
+        music_hint = QLabel(
+            "Con una carpeta, cada Short usa una canción al azar. Si dentro "
+            "creas las subcarpetas epico, gracioso, tenso, emotivo y chill, "
+            "la IA elige el ambiente de cada clip y la canción sale de ahí."
+        )
+        music_hint.setObjectName("muted")
+        music_hint.setWordWrap(True)
+        short_form.addRow("", music_hint)
+        short_form.addRow("Volumen de la música", self.music_volume_input)
+        short_form.addRow("", self.music_duck_check)
+
         # --- Atajos globales --------------------------------------------
         hotkeys_card, hotkeys_form = self._card(
             "Atajos de teclado globales",
@@ -519,6 +565,9 @@ class SettingsPage(QWidget):
         self._select_data(self.short_layout_combo, settings.short_layout)
         self.camera_auto_check.setChecked(settings.camera_auto_detect)
         self.set_camera_rect(parse_rect(settings.camera_rect))
+        self.short_music_input.setText(settings.short_music_path)
+        self.music_volume_input.setValue(settings.music_volume)
+        self.music_duck_check.setChecked(settings.music_duck)
 
         self.hotkeys_check.setChecked(settings.hotkeys_enabled)
         self.hotkey_clip_input.setText(settings.hotkey_clip)
@@ -600,6 +649,9 @@ class SettingsPage(QWidget):
             short_layout=self.short_layout_combo.currentData(),
             camera_auto_detect=self.camera_auto_check.isChecked(),
             camera_rect=self._camera_rect_text(),
+            short_music_path=self.short_music_input.text().strip(),
+            music_volume=self.music_volume_input.value(),
+            music_duck=self.music_duck_check.isChecked(),
             hotkeys_enabled=self.hotkeys_check.isChecked(),
             hotkey_clip=self.hotkey_clip_input.text().strip(),
             hotkey_marker=self.hotkey_marker_input.text().strip(),
@@ -622,7 +674,29 @@ class SettingsPage(QWidget):
             ):
                 return "Los dos atajos no pueden ser iguales."
 
+        if settings.short_music_path and pick_track(settings.short_music_path) is None:
+            return (
+                "Música de fondo: no es una canción ni una carpeta con "
+                "canciones (mp3, wav, m4a, ogg, flac…)."
+            )
+
         return None
+
+    def _choose_short_music_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Música de fondo para los Shorts",
+            self.short_music_input.text(), AUDIO_FILE_FILTER,
+        )
+        if path:
+            self.short_music_input.setText(path)
+
+    def _choose_short_music_folder(self):
+        path = QFileDialog.getExistingDirectory(
+            self, "Carpeta de música para los Shorts",
+            self.short_music_input.text(),
+        )
+        if path:
+            self.short_music_input.setText(path)
 
     def _on_save_clicked(self):
         settings = self.current_settings()

@@ -73,6 +73,13 @@ class AppSettings:
     camera_auto_detect: bool = True
     camera_rect: str = ""                     # "x,y,w,h" en fracciones
 
+    # Música de fondo. El volumen (0-100 %) y el ducking valen para el
+    # Editor y para los Shorts automáticos.
+    music_volume: int = 15
+    music_duck: bool = True
+    editor_music_path: str = ""               # última canción del Editor
+    short_music_path: str = ""                # canción o carpeta ("" = sin música)
+
     # Atajos globales (funcionan aunque estés dentro del juego).
     hotkeys_enabled: bool = True
     hotkey_clip: str = "Ctrl+Alt+C"

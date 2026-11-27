@@ -24,6 +24,21 @@ FALLBACK_MODELS = ["gemini-flash-lite-latest"]
 RETRY_OTHER_MODEL = (404, 429, 500, 503)
 
 CATEGORIES = ["humor", "reaccion", "jugada", "fallo", "historia", "ninguno"]
+# Ambiente de la música de fondo (nombres de las subcarpetas de música).
+MOODS = ["epico", "gracioso", "tenso", "emotivo", "chill"]
+
+# Ideas de música para ponerla al subir el clip a TikTok.
+MUSIC_SCHEMA = {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "style": {"type": "STRING"},
+                    "search": {"type": "STRING"},
+                },
+                "required": ["style", "search"],
+            },
+        }
 
 RESPONSE_SCHEMA = {
     "type": "OBJECT",
@@ -37,9 +52,11 @@ RESPONSE_SCHEMA = {
         "reason": {"type": "STRING"},
         "description": {"type": "STRING"},
         "hashtags": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "mood": {"type": "STRING", "enum": MOODS},
+        "music": MUSIC_SCHEMA,
     },
     "required": ["score", "keep", "category", "title", "start", "end",
-                 "reason", "description", "hashtags"],
+                 "reason", "description", "hashtags", "mood", "music"],
 }
 
 PROMPT = """Eres editor de clips para TikTok, YouTube Shorts y Reels de un \
@@ -75,6 +92,16 @@ description: 1-2 frases en español para la descripción del vídeo, con \
 gancho y sin hashtags.
 hashtags: 3 a 6 hashtags en minúsculas sin espacios (incluye el juego si \
 se sabe; nada de #fyp genéricos repetidos).
+mood: ambiente de la música de fondo que le pega al clip: "epico" \
+(jugadas, victorias, momentos de subidón), "gracioso" (humor, fallos \
+tontos), "tenso" (miedo, sustos, situaciones al límite), "emotivo" \
+(historias o momentos sentidos) o "chill" (charla tranquila, momentos \
+relajados).
+music: 3 ideas distintas de música de fondo para cuando lo suba a \
+TikTok, que peguen con el mood. Cada una con style (una frase corta: \
+género o tipo de sonido y por qué encaja) y search (lo que escribiría en \
+el buscador de sonidos de TikTok, 2 a 5 palabras; puede ser un género, \
+un tipo de sonido o una canción muy conocida que suela usarse así).
 
 Transcripción:
 {lines}
@@ -97,9 +124,12 @@ MOMENTS_SCHEMA = {
                     "reason": {"type": "STRING"},
                     "description": {"type": "STRING"},
                     "hashtags": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "mood": {"type": "STRING", "enum": MOODS},
+                    "music": MUSIC_SCHEMA,
                 },
                 "required": ["score", "category", "title", "start", "end",
-                             "reason", "description", "hashtags"],
+                             "reason", "description", "hashtags", "mood",
+                             "music"],
             },
         },
     },
@@ -130,10 +160,42 @@ description: 1-2 frases en español para la descripción del vídeo, con \
 gancho y sin hashtags.
 hashtags: 3 a 6 hashtags en minúsculas sin espacios (incluye el juego si \
 se sabe; nada de #fyp genéricos repetidos).
+mood: ambiente de la música de fondo que le pega al clip: "epico" \
+(jugadas, victorias, momentos de subidón), "gracioso" (humor, fallos \
+tontos), "tenso" (miedo, sustos, situaciones al límite), "emotivo" \
+(historias o momentos sentidos) o "chill" (charla tranquila, momentos \
+relajados).
+music: 3 ideas distintas de música de fondo para cuando lo suba a \
+TikTok, que peguen con el mood. Cada una con style (una frase corta: \
+género o tipo de sonido y por qué encaja) y search (lo que escribiría en \
+el buscador de sonidos de TikTok, 2 a 5 palabras; puede ser un género, \
+un tipo de sonido o una canción muy conocida que suela usarse así).
 
 Transcripción:
 {lines}
 """
+
+
+def clean_music(raw, limit=3):
+    """[{"style", "search"}, ...] sin vacíos ni repetidos."""
+    ideas = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        style = str(item.get("style") or "").strip()[:140]
+        search = str(item.get("search") or "").strip()[:60]
+        if not (style or search):
+            continue
+        if search and any(i["search"].lower() == search.lower() for i in ideas):
+            continue
+        ideas.append({"style": style, "search": search})
+    return ideas[:limit]
+
+
+def clean_mood(raw):
+    """Uno de MOODS, o "" si el modelo no dio uno válido."""
+    mood = str(raw or "").strip().lower().replace("é", "e")
+    return mood if mood in MOODS else ""
 
 
 def clean_hashtags(raw, limit=6):
@@ -197,6 +259,8 @@ def parse_moments(text, duration, max_moments=8):
                 "reason": str(item.get("reason") or "").strip(),
                 "description": str(item.get("description") or "").strip(),
                 "hashtags": clean_hashtags(item.get("hashtags")),
+                "mood": clean_mood(item.get("mood")),
+                "music": clean_music(item.get("music")),
             }
         except (KeyError, TypeError, ValueError):
             continue
@@ -265,6 +329,8 @@ def parse_verdict(text):
             "reason": str(data.get("reason") or "").strip(),
             "description": str(data.get("description") or "").strip(),
             "hashtags": clean_hashtags(data.get("hashtags")),
+            "mood": clean_mood(data.get("mood")),
+            "music": clean_music(data.get("music")),
         }
     except (KeyError, TypeError, ValueError) as error:
         raise ClipJudgeError(f"Faltan datos en la respuesta de la IA: {text[:200]}") from error

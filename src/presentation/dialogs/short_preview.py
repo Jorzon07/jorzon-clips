@@ -20,7 +20,7 @@ from PySide6.QtCore import Qt
 class ShortPreviewDialog(QDialog):
     """Reproductor vertical 9:16 con el texto para publicar debajo."""
 
-    def __init__(self, path, title="", text="", parent=None):
+    def __init__(self, path, title="", text="", music="", parent=None):
         super().__init__(parent)
         self._path = Path(path)
         self.setWindowTitle(title or self._path.stem)
@@ -79,6 +79,15 @@ class ShortPreviewDialog(QDialog):
                 Qt.TextInteractionFlag.TextSelectableByMouse
             )
             layout.addWidget(caption)
+
+        if music:
+            # Ideas para poner la música al subirlo a TikTok.
+            music_label = QLabel("🎵 " + music)
+            music_label.setWordWrap(True)
+            music_label.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+            layout.addWidget(music_label)
 
         layout.addLayout(buttons)
 

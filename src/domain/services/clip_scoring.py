@@ -42,6 +42,10 @@ class ClipAnalysis:
     title: str = ""
     description: str = ""
     hashtags: List[str] = field(default_factory=list)
+    # Ambiente para la música de fondo ("epico", "gracioso"...), o "".
+    mood: str = ""
+    # Ideas de música para TikTok: [{"style", "search"}, ...].
+    music: List[dict] = field(default_factory=list)
 
 
 def _words(transcript):
@@ -218,4 +222,6 @@ def apply_verdict(analysis, verdict, transcript, duration, keep_score=70,
         title=verdict.get("title", ""),
         description=verdict.get("description", ""),
         hashtags=list(verdict.get("hashtags") or []),
+        mood=verdict.get("mood") or "",
+        music=list(verdict.get("music") or []),
     )

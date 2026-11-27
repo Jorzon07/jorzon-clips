@@ -18,13 +18,31 @@ from src.domain.services.clip_scoring import (
     analyze_clip,
     apply_verdict,
 )
-from src.domain.services.publish import publish_text, safe_filename
+from src.domain.services.publish import music_text, publish_text, safe_filename
 from src.infrastructure.ai.clip_judge import GeminiClipJudge
 from src.infrastructure.app_logging import get_logger
+from src.infrastructure.media.background_music import MusicOptions, pick_track
 from src.infrastructure.media.shorts_renderer import render_short
 
 
 log = get_logger("analysis")
+
+
+def _music_options(music, mood=""):
+    """MusicOptions para un Short a partir de {"path", "volume", "duck"}.
+    Si path es una carpeta se elige una canción al azar, de la subcarpeta
+    del ambiente del clip (mood) si existe."""
+    if not music:
+        return None
+    track = pick_track(music.get("path"), mood=mood)
+    if track is None:
+        log.warning("Sin canción de fondo válida en %s", music.get("path"))
+        return None
+    return MusicOptions(
+        path=track,
+        volume=music.get("volume", 15) / 100,
+        duck=music.get("duck", True),
+    )
 
 
 class ClipAnalysisWorker(QObject):
@@ -181,12 +199,18 @@ class ClipAnalysisWorker(QObject):
                         use_gpu=export.get("use_gpu", True),
                         chunks=export.get("chunks"),
                         karaoke=export.get("karaoke", True),
+                        music=_music_options(
+                            export.get("music"), analysis.mood
+                        ),
                     )
                     result["short_path"] = str(path)
                     # Texto para copiar y pegar al publicar.
                     text = publish_text(
                         analysis.title, analysis.description, analysis.hashtags
                     )
+                    music = music_text(analysis.music)
+                    if music:
+                        text = f"{text}\n\n---\n{music}" if text else music
                     if text:
                         Path(path).with_suffix(".txt").write_text(
                             text + "\n", encoding="utf-8"

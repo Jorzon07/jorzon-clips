@@ -10,6 +10,11 @@ import imageio_ffmpeg
 from src.domain.models.export_profile import EXPORT_PROFILES
 from src.domain.services.subtitles import relative_chunks
 from src.domain.services.vertical_layout import stacked_filter, stacked_layout
+from src.infrastructure.media.background_music import (
+    music_audio_filter,
+    music_input_args,
+)
+from src.infrastructure.media.media_probe import probe_has_audio
 from src.infrastructure.paths import DATA_DIR
 
 
@@ -141,9 +146,11 @@ class ClipService:
         input_size=None,
         subtitle_chunks=None,
         karaoke=True,
+        music=None,
     ):
         """subtitle_chunks: frases con tiempos de la grabación (formato de
-        phrase_chunks). Solo se usan en los formatos verticales."""
+        phrase_chunks). Solo se usan en los formatos verticales.
+        music: MusicOptions con la música de fondo (o None)."""
         cancel_event = cancel_event or threading.Event()
 
         source = Path(input_path).resolve()
@@ -154,6 +161,11 @@ class ClipService:
 
         if start_time < 0 or end_time <= start_time:
             raise ValueError("Intervalo de tiempo inválido.")
+
+        if music is not None and not Path(music.path).is_file():
+            raise FileNotFoundError(
+                f"No existe la canción de fondo: {music.path}"
+            )
 
         if profile_key not in EXPORT_PROFILES:
             raise ValueError("Perfil de exportación inválido.")
@@ -209,6 +221,20 @@ class ClipService:
                 "-map", "0:v:0"
             ]
 
+        # Audio: tal cual, o mezclado con la música de fondo.
+        music_args = []
+        if music is not None:
+            music_args = music_input_args(music)
+            audio_args = [
+                "-filter_complex",
+                music_audio_filter(
+                    duration, music, has_audio=probe_has_audio(source)
+                ),
+                "-map", "[aout]",
+            ]
+        else:
+            audio_args = ["-map", "0:a?"]
+
         # El archivo temporal evita registrar vídeos incompletos.
         temporary = destination.with_name(
             destination.stem + ".exporting.mp4"
@@ -248,9 +274,10 @@ class ClipService:
                     "-loglevel", "warning",
                     "-ss", str(start_time),
                     "-i", str(source),
+                    *music_args,
                     "-t", str(duration),
                     *filter_args,
-                    "-map", "0:a?",
+                    *audio_args,
                     *video_settings,
                     "-pix_fmt", "yuv420p",
                     "-c:a", "aac",

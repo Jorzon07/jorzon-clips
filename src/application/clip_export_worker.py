@@ -24,6 +24,7 @@ class ClipExportWorker(QThread):
         input_size=None,
         subtitle_chunks=None,
         karaoke=True,
+        music=None,
     ):
         super().__init__()
 
@@ -38,6 +39,7 @@ class ClipExportWorker(QThread):
         self.input_size = input_size
         self.subtitle_chunks = subtitle_chunks
         self.karaoke = karaoke
+        self.music = music
 
         self.cancel_event = threading.Event()
 
@@ -56,6 +58,7 @@ class ClipExportWorker(QThread):
                 input_size=self.input_size,
                 subtitle_chunks=self.subtitle_chunks,
                 karaoke=self.karaoke,
+                music=self.music,
             )
 
             if self.cancel_event.is_set():

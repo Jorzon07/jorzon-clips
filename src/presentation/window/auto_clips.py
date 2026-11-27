@@ -30,6 +30,7 @@ from src.domain.models.auto_clip import (
 from src.domain.services.vertical_layout import format_rect, parse_rect
 from src.infrastructure.app_logging import get_logger
 import json
+from src.domain.services.publish import music_ideas
 from src.presentation.window.constants import (
     PAGE_AUTO,
     PAGE_EDITOR,
@@ -189,6 +190,14 @@ class AutoClipsMixin:
                 "camera_rect": camera_rect,
                 "subtitles": settings.short_subtitles,
                 "karaoke": settings.short_karaoke,
+                "music": (
+                    {
+                        "path": settings.short_music_path,
+                        "volume": settings.music_volume,
+                        "duck": settings.music_duck,
+                    }
+                    if settings.short_music_path.strip() else None
+                ),
                 "chunks": chunks,
                 "use_gpu": True,
                 "input_size": (recording.width, recording.height),
@@ -227,6 +236,11 @@ class AutoClipsMixin:
         clip.title = result.get("title") or ""
         clip.description = result.get("description") or ""
         clip.hashtags = " ".join(result.get("hashtags") or [])
+        clip.mood = result.get("mood") or ""
+        clip.music_json = (
+            json.dumps(result["music"], ensure_ascii=False)
+            if result.get("music") else ""
+        )
         clip.error = ""
         clip.words_json = json.dumps(
             result.get("transcript_data") or {}, ensure_ascii=False
@@ -527,7 +541,7 @@ class AutoClipsMixin:
             verdict = {
                 key: moment.get(key)
                 for key in ("score", "keep", "category", "title", "reason",
-                            "description", "hashtags")
+                            "description", "hashtags", "mood", "music")
             }
             verdict["start"] = moment["clip_start"]
             verdict["end"] = moment["clip_end"]
@@ -740,6 +754,8 @@ class AutoClipsMixin:
                 "title": clip.title,
                 "description": clip.description,
                 "hashtags": clip.hashtags.split(),
+                "mood": clip.mood,
+                "music": music_ideas(clip),
             }
 
         clip.status = STATUS_PENDING
