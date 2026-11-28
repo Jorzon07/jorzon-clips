@@ -185,6 +185,32 @@ def test_crear_video_de_youtube_desde_grabaciones(app, tmp_path, monkeypatch):  
         saved = json.loads(open(video[:-4] + ".json", encoding="utf-8").read())
         assert saved["thumbnail_text"] == "Casi me muero"
         dialog.close()
+
+        # Con IA: sin clave avisa; con un generador falso crea la imagen.
+        dialog = YoutubeResultDialog(
+            result, window, ai_factory=window.make_image_generator
+        )
+        dialog.generate_with_ai()
+        assert "Falta la clave de OpenAI" in dialog.ai_status.text()
+
+        prompts = []
+
+        class FakeGenerator:
+            def generate(self, images, prompt, output):
+                prompts.append(prompt)
+                Image.new("RGB", (1280, 720), "purple").save(output)
+                return output
+
+        dialog = YoutubeResultDialog(
+            result, window, ai_factory=FakeGenerator, context="Minecraft"
+        )
+        dialog.generate_with_ai()
+        assert not dialog.ai_button.isEnabled()
+        assert pump(app, 10, until=dialog.ai_button.isEnabled)
+        assert "Lista" in dialog.ai_status.text()
+        assert not dialog.ai_buttons[0].isHidden()
+        assert '"NO PUEDE SER"' in prompts[0] and "Minecraft" in prompts[0]
+        dialog.close()
     finally:
         window.close()
         pump(app, 0.5)
@@ -207,7 +233,14 @@ def test_configuracion_del_video_de_youtube(app, tmp_path):  # noqa: F811
     page.youtube_auto_check.setChecked(True)
     page.youtube_minutes_input.setValue(20)
     page.youtube_subtitles_check.setChecked(False)
+    page.openai_key_input.setText(" sk-prueba ")
+    page.openai_quality_combo.setCurrentIndex(
+        page.openai_quality_combo.findData("high")
+    )
     settings = page.current_settings()
+    assert settings.openai_api_key == "sk-prueba"
+    assert settings.openai_image_quality == "high"
+    assert settings.openai_image_model == "gpt-image-1"
     assert page._validate(settings) is None
     assert settings.youtube_auto and settings.youtube_target_minutes == 20
     assert not settings.youtube_subtitles

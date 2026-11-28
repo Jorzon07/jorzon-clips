@@ -379,3 +379,46 @@ def recompose_thumbnails(folder, text):
             style=index,
         ))
     return [str(path) for path in outputs]
+
+
+# --- Con IA generativa ----------------------------------------------------
+
+def ai_thumbnails(folder):
+    """Miniaturas ya generadas con IA en folder, de la más nueva a la más vieja."""
+    files = sorted(Path(folder).glob("miniatura_ia_*.jpg"),
+                   key=lambda p: p.stat().st_mtime, reverse=True)
+    return [str(path) for path in files]
+
+
+def ai_source_images(folder, index=0):
+    """Imágenes reales para la IA: el fotograma y tu cámara recortada.
+
+    index elige el fotograma (se van alternando entre generaciones)."""
+    folder = Path(folder)
+    meta = json.loads((folder / META_FILE).read_text(encoding="utf-8"))
+    frames = [f for f in meta.get("frames", []) if (folder / f["file"]).is_file()]
+    if not frames:
+        raise FileNotFoundError("No quedan fotogramas para la miniatura.")
+    frame_info = frames[index % len(frames)]
+    frame = Image.open(folder / frame_info["file"]).convert("RGB")
+
+    images = [frame]
+    camera_rect = tuple(meta["camera_rect"]) if meta.get("camera_rect") else None
+    face = tuple(frame_info["face"]) if frame_info.get("face") else None
+    person = _person_box(frame.size, camera_rect, face)
+    if person:
+        images.append(frame.crop(person))
+    return images
+
+
+def generate_ai_thumbnail(folder, generator, prompt):
+    """Crear una miniatura más con la IA. Devuelve su ruta."""
+    folder = Path(folder)
+    existing = list(folder.glob("miniatura_ia_*.jpg"))
+    numbers = [
+        int(p.stem.rsplit("_", 1)[-1]) for p in existing
+        if p.stem.rsplit("_", 1)[-1].isdigit()
+    ]
+    number = max(numbers, default=0) + 1
+    images = ai_source_images(folder, index=number - 1)
+    return str(generator.generate(images, prompt, folder / f"miniatura_ia_{number}.jpg"))

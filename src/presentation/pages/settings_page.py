@@ -368,6 +368,34 @@ class SettingsPage(QWidget):
             "Outro", video_row(self.youtube_outro_input, "Vídeo de outro")
         )
 
+        self.openai_key_input = QLineEdit()
+        self.openai_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.openai_key_input.setPlaceholderText(
+            "Opcional: clave de OpenAI para miniaturas con IA"
+        )
+        self.openai_model_input = QLineEdit()
+        self.openai_model_input.setPlaceholderText("gpt-image-1")
+        self.openai_quality_combo = QComboBox()
+        for label, value in (
+            ("Baja (más barata)", "low"),
+            ("Media", "medium"),
+            ("Alta (más cara)", "high"),
+        ):
+            self.openai_quality_combo.addItem(label, value)
+        openai_hint = QLabel(
+            "Con «Generar con IA» (en el resultado del vídeo) se envían a "
+            "OpenAI dos o tres fotogramas reales del directo, con tu cámara, "
+            "y te devuelve una miniatura al estilo ChatGPT. Se paga cada "
+            "imagen en tu cuenta de OpenAI (platform.openai.com); la "
+            "suscripción de ChatGPT no sirve. Solo se envía al pulsar el botón."
+        )
+        openai_hint.setObjectName("muted")
+        openai_hint.setWordWrap(True)
+        youtube_form.addRow("Clave de OpenAI", self.openai_key_input)
+        youtube_form.addRow("Modelo de imagen", self.openai_model_input)
+        youtube_form.addRow("Calidad", self.openai_quality_combo)
+        youtube_form.addRow("", openai_hint)
+
         # --- Limpieza --------------------------------------------------
         cleanup_card, cleanup_form = self._card(
             "Limpieza",
@@ -611,6 +639,9 @@ class SettingsPage(QWidget):
         self.youtube_music_check.setChecked(settings.youtube_music)
         self.youtube_intro_input.setText(settings.youtube_intro_path)
         self.youtube_outro_input.setText(settings.youtube_outro_path)
+        self.openai_key_input.setText(settings.openai_api_key)
+        self.openai_model_input.setText(settings.openai_image_model)
+        self._select_data(self.openai_quality_combo, settings.openai_image_quality)
         self.gemini_key_input.setText(settings.gemini_api_key)
         self.gemini_model_input.setText(settings.gemini_model)
         self.ai_keep_score_input.setValue(settings.ai_keep_score)
@@ -701,6 +732,11 @@ class SettingsPage(QWidget):
             youtube_music=self.youtube_music_check.isChecked(),
             youtube_intro_path=self.youtube_intro_input.text().strip(),
             youtube_outro_path=self.youtube_outro_input.text().strip(),
+            openai_api_key=self.openai_key_input.text().strip(),
+            openai_image_model=(
+                self.openai_model_input.text().strip() or "gpt-image-1"
+            ),
+            openai_image_quality=self.openai_quality_combo.currentData(),
             gemini_api_key=self.gemini_key_input.text().strip(),
             gemini_model=(
                 self.gemini_model_input.text().strip() or "gemini-flash-latest"

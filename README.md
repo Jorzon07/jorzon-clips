@@ -73,6 +73,8 @@ Para crearlo: **Grabaciones → elige el directo → Crear vídeo para YouTube**
 
 En **Configuración → Vídeo para YouTube** puedes hacer que se cree solo al terminar de grabar, cambiar la duración y elegir intro y outro. Si también está activado «Borrar la grabación completa», no se borra hasta que el vídeo esté hecho.
 
+**Miniaturas con IA (estilo ChatGPT):** en la misma ventana, **✨ Generar con IA** envía a OpenAI un fotograma real del directo y tu cámara recortada, y devuelve una miniatura 1280x720 con el texto. Cada pulsación crea otra con un fotograma distinto (se guardan como `miniatura_ia_N.jpg`). Necesita una clave de API de OpenAI (platform.openai.com, se paga por imagen; la suscripción de ChatGPT no sirve) en **Configuración → Vídeo para YouTube**, donde también eliges modelo y calidad. Solo se envía algo cuando pulsas el botón.
+
 Las miniaturas usan la posición de la cámara de los Shorts. Si no la tienes configurada, y quieres que la app busque tu cara en el fotograma, descarga el modelo `face_detection_yunet_2023mar.onnx` de [opencv_zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) y ponlo en la carpeta `models/` (opcional).
 
 ## Estructura

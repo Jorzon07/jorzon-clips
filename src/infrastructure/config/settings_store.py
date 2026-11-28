@@ -12,7 +12,7 @@ log = get_logger("config")
 
 # Se guardan en el Administrador de credenciales de Windows, no en el
 # JSON (que es texto plano y podría acabar copiado o subido).
-SECRET_FIELDS = ("gemini_api_key", "obs_password")
+SECRET_FIELDS = ("gemini_api_key", "obs_password", "openai_api_key")
 
 _DEFAULT = object()
 
@@ -68,6 +68,10 @@ class AppSettings:
     youtube_music: bool = True                # usa la música de los Shorts
     youtube_intro_path: str = ""
     youtube_outro_path: str = ""
+    # Miniaturas con IA (API de imágenes de OpenAI, de pago por imagen).
+    openai_api_key: str = ""
+    openai_image_model: str = "gpt-image-1"
+    openai_image_quality: str = "medium"      # low, medium o high
 
     # Limpieza: borrar vídeo, Short y miniatura de los clips descartados.
     delete_discarded: bool = True

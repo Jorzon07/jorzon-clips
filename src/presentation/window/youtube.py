@@ -11,6 +11,7 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QMessageBox
 
+from src.infrastructure.ai.image_generator import OpenAIThumbnailGenerator
 from src.infrastructure.app_logging import get_logger
 from src.infrastructure.database.youtube_repository import (
     YT_DONE,
@@ -190,7 +191,18 @@ class YoutubeMixin:
                 self, "Vídeo para YouTube", "Todavía no hay ningún vídeo."
             )
             return
-        YoutubeResultDialog(result, self).exec()
+        YoutubeResultDialog(
+            result, self, ai_factory=self.make_image_generator,
+            context=self.ai_context(),
+        ).exec()
+
+    def make_image_generator(self):
+        settings = self.settings
+        return OpenAIThumbnailGenerator(
+            settings.openai_api_key,
+            settings.openai_image_model,
+            settings.openai_image_quality,
+        )
 
     def open_youtube_folder(self):
         YOUTUBE_DIR.mkdir(parents=True, exist_ok=True)
