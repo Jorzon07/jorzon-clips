@@ -552,7 +552,21 @@ class AutoClipsMixin:
         log.info("Directo analizado: %s, %d clips", Path(path).name, created)
 
         deleted = ""
-        if self.settings.vod_delete_after and created == len(moments):
+        delete = self.settings.vod_delete_after and created == len(moments)
+        youtube = ""
+        if self.settings.youtube_auto and not self.youtube_done(path) \
+                and not self.youtube_in_progress(path):
+            # El vídeo de YouTube reutiliza la transcripción; la grabación
+            # se borra cuando esté hecho.
+            if self.start_long_video(path, quiet=True, delete_after=delete):
+                youtube = " Creando el vídeo para YouTube…"
+            delete = False
+        elif self.youtube_in_progress(path):
+            if delete:
+                self.youtube_repository.set_delete_after(path, True)
+            delete = False
+
+        if delete:
             self._release_player_if_using([path])
             freed = self.cleanup_service.delete_recording(path)
             self.recordings = self.recording_service.get_all_recordings()
@@ -561,7 +575,7 @@ class AutoClipsMixin:
 
         text = (
             f"Directo analizado: {created} momento(s) elegidos por Gemini."
-            + deleted
+            + deleted + youtube
         )
         self.auto_clips_page.set_vod_status(text)
         self.show_obs_message(text, 12000)

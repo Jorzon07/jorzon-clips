@@ -74,3 +74,27 @@ def probe_has_audio(file_path):
     if "Stream #" not in output:
         return True
     return re.search(r"Stream #\S+.*: Audio:", output) is not None
+
+
+_FPS_PATTERN = re.compile(r"Stream #\S+.*: Video:.*?(\d+(?:\.\d+)?) fps")
+
+
+def probe_fps(file_path):
+    """Fotogramas por segundo del vídeo, o None si no se pudo leer."""
+    command = [imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-i", str(file_path)]
+
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+    match = _FPS_PATTERN.search(result.stderr or "")
+    return float(match.group(1)) if match else None

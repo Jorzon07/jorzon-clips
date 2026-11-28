@@ -307,7 +307,13 @@ class LiveObsMixin:
 
         if self.settings.vod_analysis_enabled:
             # El análisis del directo completo importa la grabación solo.
+            # Si también hay vídeo de YouTube, se encola al terminar
+            # (para reutilizar la transcripción).
             self.start_vod_analysis(path, started_at)
+            return
+
+        if self.settings.youtube_auto:
+            self.start_long_video(path)
             return
 
         if not self.settings.auto_import_recordings:

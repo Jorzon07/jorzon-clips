@@ -1,0 +1,228 @@
+"""Crea el vídeo largo para YouTube a partir de un directo completo.
+
+1. Whisper transcribe la grabación (o se reutiliza la transcripción del
+   análisis del directo).
+2. Gemini elige los tramos en orden, los capítulos, el título, la
+   descripción, las etiquetas y el texto de la miniatura.
+3. Se quitan los silencios largos de cada tramo.
+4. FFmpeg monta el vídeo 1920x1080 con intro, outro, subtítulos y
+   música de fondo.
+5. Junto al vídeo se guarda un .txt con el título, la descripción (con
+   los capítulos) y las etiquetas, listo para copiar en YouTube.
+"""
+
+import json
+import queue
+import threading
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Signal
+
+from src.domain.services.long_video import (
+    chapters,
+    plan_pieces,
+    remap_words,
+    total_duration,
+    youtube_description,
+)
+from src.domain.services.publish import safe_filename
+from src.infrastructure.ai.clip_judge import GeminiClipJudge
+from src.infrastructure.ai.transcript_cache import get_or_transcribe
+from src.infrastructure.app_logging import get_logger
+from src.infrastructure.media.background_music import MusicOptions, pick_track
+from src.infrastructure.media.long_video_renderer import (
+    LongVideoRenderer,
+    detect_silences,
+)
+from src.infrastructure.media.media_probe import probe_duration
+
+
+log = get_logger("youtube")
+
+
+def publish_file_text(title, description, tags):
+    """Contenido del .txt que acompaña al vídeo."""
+    return (
+        f"TÍTULO\n{title}\n\n"
+        f"DESCRIPCIÓN\n{description}\n\n"
+        f"ETIQUETAS\n{', '.join(tags)}\n"
+    )
+
+
+class LongVideoWorker(QObject):
+
+    # (ruta del directo, texto para mostrar)
+    progress = Signal(str, str)
+    # (ruta del directo, resultado)
+    finished = Signal(str, dict)
+    failed = Signal(str, str)
+
+    def __init__(self, transcriber_provider, parent=None):
+        super().__init__(parent)
+        self._transcriber_provider = transcriber_provider
+        self._jobs = queue.Queue()
+        self._stopping = threading.Event()
+        self._current = None
+        self._thread = threading.Thread(
+            target=self._run, name="youtube-video", daemon=True
+        )
+
+    def start(self):
+        self._thread.start()
+
+    def stop(self):
+        self._stopping.set()
+        self._jobs.put(None)
+
+    def enqueue(self, job):
+        """job: path, duration, model, language, api_key, gemini_model,
+        context, target_minutes, output_dir, subtitles, music_path,
+        music_volume, music_duck, intro, outro, use_gpu."""
+        self._jobs.put(job)
+
+    def busy(self):
+        return self._current is not None or not self._jobs.empty()
+
+    def current(self):
+        return self._current
+
+    # ------------------------------------------------------------------
+
+    def _run(self):
+        while not self._stopping.is_set():
+            job = self._jobs.get()
+            if job is None:
+                break
+
+            path = job["path"]
+            self._current = path
+            try:
+                result = self._create(job)
+            except Exception as error:
+                if self._stopping.is_set():
+                    break
+                log.exception("Error creando el vídeo de YouTube de %s", path)
+                self.failed.emit(path, str(error) or type(error).__name__)
+            else:
+                if not self._stopping.is_set():
+                    self.finished.emit(path, result)
+            finally:
+                self._current = None
+
+    def _say(self, path, text):
+        self.progress.emit(path, text)
+
+    def _create(self, job):
+        path = job["path"]
+        duration = float(job.get("duration") or 0) or probe_duration(path) or 0.0
+        if duration <= 0:
+            raise RuntimeError("No se pudo leer la duración de la grabación.")
+        if not job.get("api_key"):
+            raise RuntimeError(
+                "Falta la clave de Gemini: sin ella no se pueden elegir "
+                "los tramos del vídeo."
+            )
+
+        # 1. Transcripción.
+        self._say(path, "Transcribiendo el directo (0 %)…")
+        transcriber = self._transcriber_provider(job["model"], job["language"])
+        transcript = get_or_transcribe(
+            transcriber, path, duration, job["model"], job["language"],
+            progress=lambda f: self._say(
+                path, f"Transcribiendo el directo ({f * 100:.0f} %)…"
+            ),
+            should_stop=self._stopping.is_set,
+        )
+
+        # 2. Plan de Gemini.
+        self._say(path, "Gemini está montando el guion del vídeo…")
+        judge = GeminiClipJudge(job["api_key"], job.get("gemini_model"), timeout=300)
+        plan = judge.plan_long_video(
+            transcript, duration,
+            target_minutes=job.get("target_minutes", 15),
+            context=job.get("context", ""),
+        )
+        log.info(
+            "Plan de YouTube (%s): «%s», %d tramos", judge.model,
+            plan["title"], len(plan["sections"]),
+        )
+
+        # 3. Tiempos muertos.
+        self._say(path, "Buscando tiempos muertos…")
+        silences = detect_silences(
+            path, plan["sections"], should_stop=self._stopping.is_set
+        )
+        pieces = plan_pieces(plan["sections"], silences, duration)
+        if not pieces:
+            raise RuntimeError("No quedó ningún tramo después de quitar los silencios.")
+        log.info(
+            "%d trozos, %.0f s (sin %d silencios)",
+            len(pieces), total_duration(pieces), len(silences),
+        )
+
+        # 4. Montaje.
+        music = None
+        track = pick_track(job.get("music_path"), mood=plan["mood"])
+        if track:
+            music = MusicOptions(
+                path=track,
+                volume=job.get("music_volume", 15) / 100,
+                duck=job.get("music_duck", True),
+            )
+
+        intro = job.get("intro") or None
+        outro = job.get("outro") or None
+        renderer = LongVideoRenderer(
+            use_gpu=job.get("use_gpu", True),
+            progress=lambda f: self._say(
+                path, f"Montando el vídeo ({f * 100:.0f} %)…"
+            ),
+            should_stop=self._stopping.is_set,
+        )
+
+        output_dir = Path(job["output_dir"])
+        name = safe_filename(plan["title"]) or Path(path).stem
+        output = output_dir / f"{name}.mp4"
+        number = 2
+        while output.exists():
+            output = output_dir / f"{name} ({number}).mp4"
+            number += 1
+
+        words = remap_words(transcript, pieces) if job.get("subtitles", True) else None
+        self._say(path, "Montando el vídeo (0 %)…")
+        renderer.render(
+            path, pieces, output, words=words,
+            subtitles=job.get("subtitles", True), music=music,
+            intro=intro, outro=outro,
+        )
+
+        # 5. Textos para publicar.
+        intro_length = (probe_duration(intro) or 0.0) if intro else 0.0
+        chapter_items = chapters(pieces, intro=intro_length)
+        description = youtube_description(
+            plan["description"], chapter_items, plan["tags"]
+        )
+        text_file = output.with_suffix(".txt")
+        text_file.write_text(
+            publish_file_text(plan["title"], description, plan["tags"]),
+            encoding="utf-8",
+        )
+
+        result = {
+            "file": str(output),
+            "text_file": str(text_file),
+            "title": plan["title"],
+            "description": description,
+            "tags": plan["tags"],
+            "thumbnail_text": plan["thumbnail_text"],
+            "mood": plan["mood"],
+            "chapters": chapter_items,
+            "duration": total_duration(pieces) + intro_length
+            + ((probe_duration(outro) or 0.0) if outro else 0.0),
+            "pieces": [[p.start, p.end, p.chapter] for p in pieces],
+            "music": track or "",
+        }
+        output.with_suffix(".json").write_text(
+            json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        return result

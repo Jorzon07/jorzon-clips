@@ -22,6 +22,8 @@ from src.application.obs_controller import ObsController
 from src.application.clip_analysis_worker import ClipAnalysisWorker
 from src.application.cleanup_service import CleanupService
 from src.application.vod_analysis_worker import VodAnalysisWorker
+from src.application.long_video_worker import LongVideoWorker
+from src.infrastructure.database.youtube_repository import YoutubeRepository
 from src.infrastructure.database.taste_repository import TasteRepository
 from src.infrastructure.database.vod_repository import (
     VodRepository,
@@ -43,6 +45,7 @@ from src.presentation.window.home import HomeMixin
 from src.presentation.window.library import LibraryMixin
 from src.presentation.window.live import LiveObsMixin
 from src.presentation.window.style import STYLE
+from src.presentation.window.youtube import YoutubeMixin
 from src.presentation.widgets.backdrop import Backdrop
 from src.presentation.window.constants import (
     APP_NAME,
@@ -63,6 +66,7 @@ class JorzonClips(
     EditorMixin,
     LiveObsMixin,
     AutoClipsMixin,
+    YoutubeMixin,
     WindowGeometryMixin,
     QMainWindow,
 ):
@@ -101,6 +105,9 @@ class JorzonClips(
         self.analysis_worker = ClipAnalysisWorker(self.get_transcriber, self)
         self.vod_worker = VodAnalysisWorker(self.get_transcriber, self)
         self.vod_repository = VodRepository()
+        # Vídeo largo para YouTube (usa el mismo Whisper).
+        self.youtube_worker = LongVideoWorker(self.get_transcriber, self)
+        self.youtube_repository = YoutubeRepository()
         self.taste_repository = TasteRepository()
         self.analysis_device = ""
         # Recorte a aplicar cuando el vídeo termine de cargar.
@@ -130,6 +137,7 @@ class JorzonClips(
 
         self.setup_ui()
         self.setup_obs()
+        self.setup_youtube()
 
     def setup_ui(self):
 
@@ -321,6 +329,7 @@ class JorzonClips(
         self.obs_controller.shutdown()
         self.analysis_worker.stop()
         self.vod_worker.stop()
+        self.youtube_worker.stop()
 
         self.timeline_thumbnail_timer.stop()
 

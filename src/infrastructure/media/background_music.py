@@ -99,11 +99,15 @@ def _fades(duration, music):
     return fade_in, fade_out
 
 
-def music_audio_filter(duration, music, has_audio=True, music_input=1):
+def music_audio_filter(duration, music, has_audio=True, music_input=1,
+                       voice="[0:a:0]", delay=0.0):
     """Grafo de audio para filter_complex; termina en [aout].
 
-    duration: duración del clip en segundos.
+    duration: duración del clip en segundos (lo que suena la música).
     has_audio: si el vídeo tiene pista de audio con la que mezclar.
+    voice: etiqueta de la pista del vídeo con la que se mezcla.
+    delay: segundos de silencio antes de que entre la música (para no
+    ponerla encima de la intro del vídeo de YouTube).
     """
     duration = float(duration)
     volume = max(0.0, min(2.0, float(music.volume)))
@@ -123,13 +127,16 @@ def music_audio_filter(duration, music, has_audio=True, music_input=1):
         chain.append(
             f"afade=t=out:st={duration - fade_out:.3f}:d={fade_out:.3f}"
         )
+    if delay > 0:
+        delay_ms = int(round(float(delay) * 1000))
+        chain.append(f"adelay={delay_ms}:all=1")
 
     if not has_audio:
         return f"[{music_input}:a]" + ",".join(chain) + "[aout]"
 
     graph = f"[{music_input}:a]" + ",".join(chain) + "[music];"
     voice = (
-        "[0:a:0]aresample=48000,"
+        f"{voice}aresample=48000,"
         "aformat=sample_fmts=fltp:channel_layouts=stereo"
     )
 

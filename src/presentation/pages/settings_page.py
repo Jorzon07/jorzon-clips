@@ -1,6 +1,7 @@
 
 import threading
 from dataclasses import replace
+from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -317,6 +318,56 @@ class SettingsPage(QWidget):
         vod_form.addRow("", self.vod_delete_check)
         vod_form.addRow("Por directo", self.vod_max_input)
 
+        # --- Vídeo para YouTube ----------------------------------------
+        youtube_card, youtube_form = self._card(
+            "Vídeo para YouTube",
+            "Con la transcripción del directo, Gemini elige los mejores "
+            "tramos en orden y la app monta un vídeo horizontal (1920x1080) "
+            "sin tiempos muertos, con capítulos, título, descripción y "
+            "etiquetas listos para copiar. También puedes crearlo a mano "
+            "desde Grabaciones. La grabación no se borra hasta que el "
+            "vídeo esté hecho."
+        )
+
+        self.youtube_auto_check = QCheckBox(
+            "Crear el vídeo para YouTube al terminar de grabar"
+        )
+        self.youtube_minutes_input = QSpinBox()
+        self.youtube_minutes_input.setRange(3, 60)
+        self.youtube_minutes_input.setSuffix(" minutos (aprox.)")
+        self.youtube_subtitles_check = QCheckBox("Subtítulos")
+        self.youtube_music_check = QCheckBox(
+            "Música de fondo (la misma canción o carpeta que los Shorts)"
+        )
+        self.youtube_intro_input = QLineEdit()
+        self.youtube_intro_input.setPlaceholderText("Sin intro")
+        self.youtube_intro_input.setClearButtonEnabled(True)
+        self.youtube_outro_input = QLineEdit()
+        self.youtube_outro_input.setPlaceholderText("Sin outro")
+        self.youtube_outro_input.setClearButtonEnabled(True)
+
+        def video_row(line_edit, title):
+            button = QPushButton("Elegir…")
+            button.setObjectName("secondary")
+            button.clicked.connect(
+                lambda: self._choose_video_file(line_edit, title)
+            )
+            row = QHBoxLayout()
+            row.addWidget(line_edit, 1)
+            row.addWidget(button)
+            return row
+
+        youtube_form.addRow("", self.youtube_auto_check)
+        youtube_form.addRow("Duración", self.youtube_minutes_input)
+        youtube_form.addRow("", self.youtube_subtitles_check)
+        youtube_form.addRow("", self.youtube_music_check)
+        youtube_form.addRow(
+            "Intro", video_row(self.youtube_intro_input, "Vídeo de intro")
+        )
+        youtube_form.addRow(
+            "Outro", video_row(self.youtube_outro_input, "Vídeo de outro")
+        )
+
         # --- Limpieza --------------------------------------------------
         cleanup_card, cleanup_form = self._card(
             "Limpieza",
@@ -487,6 +538,7 @@ class SettingsPage(QWidget):
         layout.addWidget(auto_card)
         layout.addWidget(ai_card)
         layout.addWidget(vod_card)
+        layout.addWidget(youtube_card)
         layout.addWidget(short_card)
         layout.addWidget(cleanup_card)
         layout.addWidget(clips_card)
@@ -553,6 +605,12 @@ class SettingsPage(QWidget):
         self.vod_enabled_check.setChecked(settings.vod_analysis_enabled)
         self.vod_delete_check.setChecked(settings.vod_delete_after)
         self.vod_max_input.setValue(settings.vod_max_moments)
+        self.youtube_auto_check.setChecked(settings.youtube_auto)
+        self.youtube_minutes_input.setValue(settings.youtube_target_minutes)
+        self.youtube_subtitles_check.setChecked(settings.youtube_subtitles)
+        self.youtube_music_check.setChecked(settings.youtube_music)
+        self.youtube_intro_input.setText(settings.youtube_intro_path)
+        self.youtube_outro_input.setText(settings.youtube_outro_path)
         self.gemini_key_input.setText(settings.gemini_api_key)
         self.gemini_model_input.setText(settings.gemini_model)
         self.ai_keep_score_input.setValue(settings.ai_keep_score)
@@ -637,6 +695,12 @@ class SettingsPage(QWidget):
             vod_analysis_enabled=self.vod_enabled_check.isChecked(),
             vod_delete_after=self.vod_delete_check.isChecked(),
             vod_max_moments=self.vod_max_input.value(),
+            youtube_auto=self.youtube_auto_check.isChecked(),
+            youtube_target_minutes=self.youtube_minutes_input.value(),
+            youtube_subtitles=self.youtube_subtitles_check.isChecked(),
+            youtube_music=self.youtube_music_check.isChecked(),
+            youtube_intro_path=self.youtube_intro_input.text().strip(),
+            youtube_outro_path=self.youtube_outro_input.text().strip(),
             gemini_api_key=self.gemini_key_input.text().strip(),
             gemini_model=(
                 self.gemini_model_input.text().strip() or "gemini-flash-latest"
@@ -680,7 +744,22 @@ class SettingsPage(QWidget):
                 "canciones (mp3, wav, m4a, ogg, flac…)."
             )
 
+        for label, path in (
+            ("Intro", settings.youtube_intro_path),
+            ("Outro", settings.youtube_outro_path),
+        ):
+            if path and not Path(path).is_file():
+                return f"{label} del vídeo de YouTube: no existe el archivo."
+
         return None
+
+    def _choose_video_file(self, line_edit, title):
+        path, _ = QFileDialog.getOpenFileName(
+            self, title, line_edit.text(),
+            "Vídeo (*.mp4 *.mov *.mkv *.webm *.avi)",
+        )
+        if path:
+            line_edit.setText(path)
 
     def _choose_short_music_file(self):
         path, _ = QFileDialog.getOpenFileName(

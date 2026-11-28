@@ -63,12 +63,44 @@ class LibraryMixin:
         )
         analyze_button.clicked.connect(self.analyze_selected_recording)
 
+        youtube_button = QPushButton("Crear vídeo para YouTube")
+        youtube_button.setObjectName("secondary")
+        youtube_button.setToolTip(
+            "Gemini elige los mejores tramos del directo y se monta un "
+            "vídeo horizontal sin tiempos muertos, con capítulos"
+        )
+        youtube_button.clicked.connect(
+            self.create_youtube_for_selected_recording
+        )
+
         buttons = QHBoxLayout()
         buttons.addWidget(button)
         buttons.addWidget(analyze_button)
+        buttons.addWidget(youtube_button)
         buttons.addStretch()
 
+        self.youtube_status_label = QLabel("")
+        self.youtube_status_label.setObjectName("tip")
+        self.youtube_status_label.setWordWrap(True)
+        self.youtube_status_label.hide()
+
+        self.youtube_result_button = QPushButton("Ver último vídeo de YouTube")
+        self.youtube_result_button.setObjectName("secondary")
+        self.youtube_result_button.clicked.connect(
+            self.show_latest_youtube_result
+        )
+        self.youtube_result_button.hide()
+        youtube_folder_button = QPushButton("Carpeta de YouTube")
+        youtube_folder_button.setObjectName("secondary")
+        youtube_folder_button.clicked.connect(self.open_youtube_folder)
+
+        youtube_row = QHBoxLayout()
+        youtube_row.addWidget(self.youtube_status_label, 1)
+        youtube_row.addWidget(self.youtube_result_button)
+        youtube_row.addWidget(youtube_folder_button)
+
         layout.addLayout(buttons)
+        layout.addLayout(youtube_row)
         layout.addWidget(self.library_list, 1)
 
         return page

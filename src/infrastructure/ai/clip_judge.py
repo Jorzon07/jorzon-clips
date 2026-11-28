@@ -338,6 +338,154 @@ def parse_verdict(text):
     return verdict
 
 
+LONG_VIDEO_PROMPT = """Eres editor de vídeos de YouTube de un streamer \
+hispanohablante pequeño. Te paso la transcripción completa (con segundos) \
+de un directo de {duration}. Hay que convertirlo en UN vídeo horizontal \
+para YouTube de unos {target} minutos con lo mejor del directo.
+
+Sobre el canal: {context}
+
+Elige los tramos que se quedan, en orden cronológico, para que el vídeo \
+cuente lo que pasó en el directo y se vea entero sin aburrir:
+- humor, reacciones, jugadas, fallos, historias y momentos de tensión, \
+con el contexto mínimo para entenderlos;
+- cada tramo empieza al principio de una frase y termina tras el remate, \
+sin cortar frases; entre 20 s y 4 min por tramo;
+- descarta la charla de relleno, la logística (\"¿me oís?\", saludos \
+largos, esperas, cargas), los problemas técnicos y lo que solo entiende \
+quien estaba ahí;
+- la suma de los tramos debe acercarse a {target} minutos (entre \
+{min_target} y {max_target}); si el directo no da para tanto, mejor más \
+corto que con relleno.
+
+Para cada tramo: start y end en segundos del directo, score 0-100 y \
+chapter: nombre corto del capítulo en español (máx. 40 caracteres) si \
+con ese tramo empieza una parte nueva del vídeo, o "" si sigue la misma. \
+Pon entre 3 y 10 capítulos en total y el primer tramo siempre con \
+capítulo.
+
+Del vídeo completo:
+title: título para YouTube en español (máx. 70 caracteres), llamativo \
+pero fiel a lo que pasa, sin hashtags ni mayúsculas en todo.
+description: 2-4 frases en español para la descripción, con gancho, sin \
+hashtags ni capítulos.
+tags: 5 a 12 etiquetas de YouTube en minúsculas (incluye el juego si se \
+sabe).
+thumbnail_text: 2 a 4 palabras en MAYÚSCULAS para la miniatura, que \
+den ganas de hacer clic (no repitas el título).
+mood: ambiente de la música de fondo para el vídeo: "epico", \
+"gracioso", "tenso", "emotivo" o "chill".
+
+Transcripción:
+{lines}
+"""
+
+
+LONG_VIDEO_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "title": {"type": "STRING"},
+        "description": {"type": "STRING"},
+        "tags": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "thumbnail_text": {"type": "STRING"},
+        "mood": {"type": "STRING", "enum": MOODS},
+        "sections": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "start": {"type": "NUMBER"},
+                    "end": {"type": "NUMBER"},
+                    "score": {"type": "INTEGER"},
+                    "chapter": {"type": "STRING"},
+                },
+                "required": ["start", "end", "score", "chapter"],
+            },
+        },
+    },
+    "required": ["title", "description", "tags", "thumbnail_text", "mood",
+                 "sections"],
+}
+
+
+def build_long_video_prompt(transcript, duration, target_minutes=15,
+                            context="", max_chars=600000):
+    target = max(1, int(target_minutes))
+    return LONG_VIDEO_PROMPT.format(
+        duration=_clock(duration),
+        target=target,
+        min_target=max(1, round(target * 0.7)),
+        max_target=round(target * 1.3) + 1,
+        context=context.strip() or "sin información",
+        lines=format_transcript(transcript, max_chars=max_chars) or "(sin voz)",
+    )
+
+
+def clean_tags(raw, limit=12):
+    """Etiquetas de YouTube sin '#', repetidas ni vacías."""
+    tags = []
+    for item in raw or []:
+        tag = " ".join(str(item).replace("#", " ").split()).lower()[:40]
+        if tag and tag not in tags:
+            tags.append(tag)
+    return tags[:limit]
+
+
+def parse_long_video(text, duration, min_section=8.0):
+    """Validar el plan del vídeo largo: tramos en orden y sin solapes."""
+    try:
+        data = json.loads(text)
+        raw_sections = data["sections"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise ClipJudgeError(f"Respuesta de la IA no válida: {text[:200]}") from error
+
+    sections = []
+    for item in raw_sections or []:
+        try:
+            start = max(0.0, float(item["start"]))
+            end = min(float(duration), float(item["end"]))
+            score = max(0, min(100, int(round(float(item.get("score", 0))))))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if end - start < min_section:
+            continue
+        sections.append({
+            "start": start,
+            "end": end,
+            "score": score,
+            "chapter": " ".join(str(item.get("chapter") or "").split())[:40],
+        })
+
+    sections.sort(key=lambda s: s["start"])
+    # Si dos tramos se pisan, se unen (es el mismo momento).
+    merged = []
+    for section in sections:
+        if merged and section["start"] < merged[-1]["end"]:
+            last = merged[-1]
+            last["end"] = max(last["end"], section["end"])
+            last["score"] = max(last["score"], section["score"])
+            last["chapter"] = last["chapter"] or section["chapter"]
+            continue
+        merged.append(section)
+
+    if not merged:
+        raise ClipJudgeError("La IA no eligió ningún tramo para el vídeo.")
+
+    if not merged[0]["chapter"]:
+        merged[0]["chapter"] = "Empieza el directo"
+
+    return {
+        "title": " ".join(str(data.get("title") or "").split())[:100],
+        "description": str(data.get("description") or "").strip(),
+        "tags": clean_tags(data.get("tags")),
+        "thumbnail_text": " ".join(
+            str(data.get("thumbnail_text") or "").split()
+        ).upper()[:40],
+        "mood": clean_mood(data.get("mood")),
+        "sections": merged,
+    }
+
+
 class GeminiClipJudge:
 
     def __init__(self, api_key, model=DEFAULT_MODEL, timeout=60, retries=3):
@@ -383,6 +531,23 @@ class GeminiClipJudge:
         }
         response = self._generate(body)
         return parse_moments(self._response_text(response), duration, max_moments)
+
+    def plan_long_video(self, transcript, duration, target_minutes=15,
+                        context=""):
+        """Elegir los tramos, capítulos, título y textos del vídeo largo."""
+        prompt = build_long_video_prompt(
+            transcript, duration, target_minutes, context
+        )
+        body = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0.4,
+                "responseMimeType": "application/json",
+                "responseSchema": LONG_VIDEO_SCHEMA,
+            },
+        }
+        response = self._generate(body)
+        return parse_long_video(self._response_text(response), duration)
 
     def test(self):
         """Comprobar la clave con una petición mínima. Devuelve el modelo."""

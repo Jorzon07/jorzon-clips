@@ -61,6 +61,14 @@ class AppSettings:
     vod_delete_after: bool = True
     vod_max_moments: int = 8
 
+    # Vídeo largo para YouTube (16:9) con lo mejor del directo.
+    youtube_auto: bool = False                # crearlo al terminar de grabar
+    youtube_target_minutes: int = 15
+    youtube_subtitles: bool = True
+    youtube_music: bool = True                # usa la música de los Shorts
+    youtube_intro_path: str = ""
+    youtube_outro_path: str = ""
+
     # Limpieza: borrar vídeo, Short y miniatura de los clips descartados.
     delete_discarded: bool = True
 

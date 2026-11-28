@@ -196,8 +196,11 @@ def _karaoke_events(chunk, uppercase):
 
 
 def build_ass(chunks, center_y, width=1080, height=1920, uppercase=True,
-              karaoke=False):
-    """Crear el archivo ASS con las frases centradas en center_y."""
+              karaoke=False, font_size=84, outline=7):
+    """Crear el archivo ASS con las frases centradas en center_y.
+
+    Los valores por defecto son los de los Shorts (1080x1920); el vídeo
+    horizontal de YouTube usa letra más pequeña."""
     header = (
         "[Script Info]\n"
         "ScriptType: v4.00+\n"
@@ -211,8 +214,9 @@ def build_ass(chunks, center_y, width=1080, height=1920, uppercase=True,
         "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
         "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
         "Alignment, MarginL, MarginR, MarginV, Encoding\n"
-        f"Style: Short,{FONT_NAME},84,&H00FFFFFF,&H00FFFFFF,&H00000000,"
-        "&H80000000,-1,0,0,0,100,100,0,0,1,7,3,5,60,60,0,1\n"
+        f"Style: Short,{FONT_NAME},{int(font_size)},&H00FFFFFF,&H00FFFFFF,"
+        "&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,"
+        f"{int(outline)},3,5,60,60,0,1\n"
         "\n"
         "[Events]\n"
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, "

@@ -18,6 +18,7 @@ from PySide6.QtCore import QObject, Signal
 
 from src.domain.services.vod_moments import cut_window, sub_transcript
 from src.infrastructure.ai.clip_judge import GeminiClipJudge
+from src.infrastructure.ai.transcript_cache import get_or_transcribe
 from src.infrastructure.app_logging import get_logger
 from src.infrastructure.media.segment_cutter import cut_segment
 
@@ -88,9 +89,13 @@ class VodAnalysisWorker(QObject):
 
         self.progress.emit(path, "Transcribiendo el directo (0 %)…")
         transcriber = self._transcriber_provider(job["model"], job["language"])
-        transcript = transcriber.transcribe_long(
+        # Se guarda para el vídeo de YouTube (y para reintentar).
+        transcript = get_or_transcribe(
+            transcriber,
             path,
             duration,
+            job["model"],
+            job["language"],
             progress=lambda fraction: self.progress.emit(
                 path, f"Transcribiendo el directo ({fraction * 100:.0f} %)…"
             ),
