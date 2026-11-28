@@ -165,10 +165,25 @@ def test_crear_video_de_youtube_desde_grabaciones(app, tmp_path, monkeypatch):  
         assert not window.youtube_result_button.isHidden()
         assert "listo" in window.youtube_status_label.text()
 
+        # Tres propuestas de miniatura 1280x720.
+        assert len(result["thumbnails"]) == 3
+        from PIL import Image
+        for path in result["thumbnails"]:
+            assert Image.open(path).size == (1280, 720)
+
         from src.presentation.dialogs.youtube_result import YoutubeResultDialog
         dialog = YoutubeResultDialog(result, window)
         assert dialog.title_input.text() == "Mi directo: no puede ser"
         assert "0:00 Empieza" in dialog.description_input.toPlainText()
+        assert all(not b.isHidden() for b in dialog.thumbnail_buttons)
+
+        # Rehacer las miniaturas con otro texto (sin la grabación).
+        before = open(result["thumbnails"][0], "rb").read()
+        dialog.thumbnail_input.setText("Casi me muero")
+        dialog.redo_thumbnails()
+        assert open(result["thumbnails"][0], "rb").read() != before
+        saved = json.loads(open(video[:-4] + ".json", encoding="utf-8").read())
+        assert saved["thumbnail_text"] == "Casi me muero"
         dialog.close()
     finally:
         window.close()

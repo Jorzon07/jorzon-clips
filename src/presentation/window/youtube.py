@@ -91,6 +91,7 @@ class YoutubeMixin:
             "intro": settings.youtube_intro_path,
             "outro": settings.youtube_outro_path,
             "use_gpu": True,
+            "camera_rect": settings.camera_rect,
         })
 
         text = f"Vídeo para YouTube en cola: {recording.name}"

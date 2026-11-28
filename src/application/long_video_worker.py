@@ -7,7 +7,9 @@
 3. Se quitan los silencios largos de cada tramo.
 4. FFmpeg monta el vídeo 1920x1080 con intro, outro, subtítulos y
    música de fondo.
-5. Junto al vídeo se guarda un .txt con el título, la descripción (con
+5. Tres propuestas de miniatura con el texto de Gemini (carpeta
+   «<título> - miniaturas»).
+6. Junto al vídeo se guarda un .txt con el título, la descripción (con
    los capítulos) y las etiquetas, listo para copiar en YouTube.
 """
 
@@ -26,6 +28,7 @@ from src.domain.services.long_video import (
     youtube_description,
 )
 from src.domain.services.publish import safe_filename
+from src.domain.services.vertical_layout import parse_rect
 from src.infrastructure.ai.clip_judge import GeminiClipJudge
 from src.infrastructure.ai.transcript_cache import get_or_transcribe
 from src.infrastructure.app_logging import get_logger
@@ -35,6 +38,7 @@ from src.infrastructure.media.long_video_renderer import (
     detect_silences,
 )
 from src.infrastructure.media.media_probe import probe_duration
+from src.infrastructure.media.thumbnail_maker import make_thumbnails
 
 
 log = get_logger("youtube")
@@ -77,7 +81,7 @@ class LongVideoWorker(QObject):
     def enqueue(self, job):
         """job: path, duration, model, language, api_key, gemini_model,
         context, target_minutes, output_dir, subtitles, music_path,
-        music_volume, music_duck, intro, outro, use_gpu."""
+        music_volume, music_duck, intro, outro, use_gpu, camera_rect."""
         self._jobs.put(job)
 
     def busy(self):
@@ -196,7 +200,24 @@ class LongVideoWorker(QObject):
             intro=intro, outro=outro,
         )
 
-        # 5. Textos para publicar.
+        # 5. Miniaturas (si fallan, el vídeo sigue valiendo).
+        self._say(path, "Creando las miniaturas…")
+        thumbnail_folder = output.with_name(f"{output.stem} - miniaturas")
+        try:
+            thumbnails = make_thumbnails(
+                path, plan["sections"], plan["thumbnail_text"],
+                thumbnail_folder,
+                camera_rect=parse_rect(job.get("camera_rect", "")),
+                transcript=transcript,
+                should_stop=self._stopping.is_set,
+            )
+        except InterruptedError:
+            raise
+        except Exception:
+            log.exception("No se pudieron crear las miniaturas")
+            thumbnails = []
+
+        # 6. Textos para publicar.
         intro_length = (probe_duration(intro) or 0.0) if intro else 0.0
         chapter_items = chapters(pieces, intro=intro_length)
         description = youtube_description(
@@ -221,6 +242,8 @@ class LongVideoWorker(QObject):
             + ((probe_duration(outro) or 0.0) if outro else 0.0),
             "pieces": [[p.start, p.end, p.chapter] for p in pieces],
             "music": track or "",
+            "thumbnails": thumbnails,
+            "thumbnail_folder": str(thumbnail_folder),
         }
         output.with_suffix(".json").write_text(
             json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"

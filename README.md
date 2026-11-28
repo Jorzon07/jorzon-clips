@@ -60,6 +60,21 @@ Los atajos son globales: funcionan aunque estés dentro del juego. Si otro progr
 
 Los ajustes se guardan en `data/settings.json`. La clave de Gemini y la contraseña de OBS van aparte, en el Administrador de credenciales de Windows (aparecen como «JorzonClips/...»).
 
+## Vídeo para YouTube y miniaturas
+
+Además de los Shorts, la app puede montar un vídeo horizontal (1920x1080) con lo mejor de un directo completo:
+
+1. Whisper transcribe la grabación (si ya se analizó el directo, se reutiliza la transcripción).
+2. Gemini elige los mejores tramos en orden, hasta la duración que pidas (15 minutos por defecto), y propone capítulos, título, descripción, etiquetas y el texto de la miniatura.
+3. Se quitan los silencios largos de cada tramo y se añaden la intro, el outro, los subtítulos y la música de los Shorts (solo bajo el directo, bajando cuando hablas).
+4. Se crean 3 propuestas de miniatura (1280x720): el mejor fotograma de los mejores momentos, tu cámara en grande y el texto en letras gruesas.
+
+Para crearlo: **Grabaciones → elige el directo → Crear vídeo para YouTube**. Al terminar, **Ver último vídeo de YouTube** muestra el título, la descripción con capítulos y las etiquetas para copiarlos, y las miniaturas; puedes cambiar el texto y pulsar **Rehacer miniaturas**. Todo se guarda en `data/clips/youtube` (el vídeo, un `.txt` con los textos y la carpeta «… - miniaturas»).
+
+En **Configuración → Vídeo para YouTube** puedes hacer que se cree solo al terminar de grabar, cambiar la duración y elegir intro y outro. Si también está activado «Borrar la grabación completa», no se borra hasta que el vídeo esté hecho.
+
+Las miniaturas usan la posición de la cámara de los Shorts. Si no la tienes configurada, y quieres que la app busque tu cara en el fotograma, descarga el modelo `face_detection_yunet_2023mar.onnx` de [opencv_zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) y ponlo en la carpeta `models/` (opcional).
+
 ## Estructura
 
 ```
