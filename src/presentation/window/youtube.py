@@ -11,7 +11,7 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QMessageBox
 
-from src.infrastructure.ai.image_generator import OpenAIThumbnailGenerator
+from src.infrastructure.ai.image_generator import build_image_generator
 from src.infrastructure.app_logging import get_logger
 from src.infrastructure.media.thumbnail_maker import reference_image
 from src.infrastructure.database.youtube_repository import (
@@ -98,6 +98,8 @@ class YoutubeMixin:
             "openai_model": settings.openai_image_model,
             "openai_quality": settings.openai_image_quality,
             "ai_thumbnail": settings.youtube_ai_thumbnail,
+            "image_provider": settings.thumbnail_provider,
+            "gemini_image_model": settings.gemini_image_model,
             "thumbnail_reference": settings.youtube_thumbnail_reference,
             "mascot": settings.youtube_mascot,
         })
@@ -161,7 +163,8 @@ class YoutubeMixin:
 
         extra = ""
         if result.get("ai_thumbnail"):
-            extra = " Portada con IA incluida."
+            service = f" ({result['ai_service']})" if result.get("ai_service") else ""
+            extra = f" Portada con IA incluida{service}."
         elif result.get("ai_thumbnail_error"):
             extra = f" (La portada con IA falló: {result['ai_thumbnail_error'][:120]})"
         text = f"Vídeo para YouTube listo: «{result['title']}».{extra}{deleted}"
@@ -213,10 +216,11 @@ class YoutubeMixin:
 
     def make_image_generator(self):
         settings = self.settings
-        return OpenAIThumbnailGenerator(
-            settings.openai_api_key,
-            settings.openai_image_model,
+        return build_image_generator(
+            settings.thumbnail_provider,
+            settings.openai_api_key, settings.openai_image_model,
             settings.openai_image_quality,
+            settings.gemini_api_key, settings.gemini_image_model,
         )
 
     def open_youtube_folder(self):

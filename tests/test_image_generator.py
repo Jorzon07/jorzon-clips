@@ -171,3 +171,100 @@ def test_generate_illustration_numbers_files(tmp_path):
     assert len(ai_thumbnails(folder)) == 2
     assert reference_image(str(reference)) == reference
     assert reference_image(str(tmp_path / "no.png")) is None
+
+
+def test_gemini_image_generator(tmp_path, monkeypatch):
+    from src.infrastructure.ai.image_generator import GeminiImageGenerator
+
+    sent = []
+
+    class Reply(FakeReply):
+        headers = {"Content-Type": "application/json"}
+
+    def fake_urlopen(request, timeout=None):
+        sent.append(request)
+        return Reply({"candidates": [{"content": {"parts": [
+            {"text": "aquí va"},
+            {"inlineData": {"mimeType": "image/png",
+                            "data": base64.b64encode(_png((1344, 768))).decode()}},
+        ]}}]})
+
+    monkeypatch.setattr(image_generator.urllib.request, "urlopen", fake_urlopen)
+    output = GeminiImageGenerator("clave").generate(
+        [Image.new("RGB", (1672, 941))], "dibuja", tmp_path / "g.jpg"
+    )
+    assert Image.open(output).size == (1280, 720)
+    body = json.loads(sent[0].data)
+    assert "gemini-2.5-flash-image" in sent[0].full_url
+    assert sent[0].get_header("X-goog-api-key") == "clave"
+    assert body["generationConfig"]["imageConfig"]["aspectRatio"] == "16:9"
+    assert body["contents"][0]["parts"][1]["inline_data"]["mime_type"] == "image/png"
+
+
+def test_pollinations_generator(tmp_path, monkeypatch):
+    from src.infrastructure.ai.image_generator import PollinationsGenerator
+
+    class Reply:
+        headers = {"Content-Type": "image/jpeg"}
+
+        def read(self):
+            return _png((1280, 720))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    urls = []
+    monkeypatch.setattr(
+        image_generator.urllib.request, "urlopen",
+        lambda request, timeout=None: urls.append(request.full_url) or Reply(),
+    )
+    output = PollinationsGenerator(seed=7).generate([], "un gato   con visor", tmp_path / "p.jpg")
+    assert Image.open(output).size == (1280, 720)
+    assert urls[0].startswith("https://image.pollinations.ai/prompt/un%20gato%20con%20visor?")
+    assert "seed=7" in urls[0] and "width=1280" in urls[0]
+
+
+def test_fallback_uses_next_service_and_right_prompt(tmp_path):
+    from src.infrastructure.ai.image_generator import FallbackGenerator
+
+    calls = []
+
+    class Broken:
+        name = "Roto"
+        uses_images = True
+
+        def generate(self, images, prompt, output):
+            calls.append(("roto", len(images), prompt))
+            raise ImageGeneratorError("sin saldo")
+
+    class TextOnly:
+        name = "Texto"
+        uses_images = False
+
+        def generate(self, images, prompt, output):
+            calls.append(("texto", len(images), prompt))
+            return output
+
+    generator = FallbackGenerator([Broken(), TextOnly()])
+    generator.generate([Image.new("RGB", (10, 10))],
+                       lambda ref: "con ref" if ref else "sin ref", tmp_path / "x.jpg")
+    assert calls == [("roto", 1, "con ref"), ("texto", 0, "sin ref")]
+    assert generator.used == "Texto"
+
+    with pytest.raises(ImageGeneratorError, match="Roto: sin saldo"):
+        FallbackGenerator([Broken()]).generate([], "p", tmp_path / "y.jpg")
+
+
+def test_build_image_generator_chain():
+    from src.infrastructure.ai.image_generator import build_image_generator
+
+    chain = build_image_generator("auto", "sk", "", "low", "gkey", "")
+    assert [g.name for g in chain.generators] == ["OpenAI", "Gemini", "Pollinations"]
+    chain = build_image_generator("auto", "", "", "low", "", "")
+    assert [g.name for g in chain.generators] == ["Pollinations"]
+    assert [g.name for g in build_image_generator("gemini", "sk", gemini_key="g").generators] == ["Gemini"]
+    with pytest.raises(ImageGeneratorError, match="Falta la clave de OpenAI"):
+        build_image_generator("openai")

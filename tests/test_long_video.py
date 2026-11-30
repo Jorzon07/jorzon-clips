@@ -250,3 +250,28 @@ def test_transcript_cache_reuses(tmp_path):
     # Otro modelo de Whisper: otra transcripción.
     transcript_cache.get_or_transcribe(FakeTranscriber(), video, 100, "medium", "es")
     assert len(calls) == 2
+
+
+def test_plan_long_video_asks_for_more_when_short(monkeypatch):
+    from src.infrastructure.ai.clip_judge import GeminiClipJudge
+
+    first = {"title": "T", "description": "", "tags": [], "thumbnail_text": "X",
+             "game": "", "thumbnail_scene": "", "mood": "tenso",
+             "sections": [{"start": 100, "end": 400, "score": 90, "chapter": "A"}]}
+    extra = {"sections": [
+        {"start": 350, "end": 500, "score": 70, "chapter": ""},
+        {"start": 1000, "end": 2200, "score": 80, "chapter": "B"},
+    ]}
+    replies = [first, extra]
+    prompts = []
+
+    def fake_generate(self, body):
+        prompts.append(body["contents"][0]["parts"][0]["text"])
+        payload = replies.pop(0) if replies else {"sections": []}
+        return {"candidates": [{"content": {"parts": [{"text": json.dumps(payload)}]}}]}
+
+    monkeypatch.setattr(GeminiClipJudge, "_generate", fake_generate)
+    plan = GeminiClipJudge("k").plan_long_video(TRANSCRIPT, 2 * 3600, target_minutes=30)
+    spans = [(s["start"], s["end"]) for s in plan["sections"]]
+    assert spans == [(100, 500), (1000, 2200)]
+    assert "suman solo 5.0 minutos" in prompts[1] and "100-400 (A)" in prompts[1]

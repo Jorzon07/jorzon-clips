@@ -414,4 +414,8 @@ def generate_illustration(folder, generator, prompt, reference=None):
     ]
     output = folder / f"miniatura_ia_{max(numbers, default=0) + 1}.jpg"
     images = [Image.open(reference).convert("RGB")] if reference else []
+    # prompt puede ser prompt(con_referencia): el generador con respaldo
+    # elige el texto según el servicio; uno simple recibe ya el texto.
+    if callable(prompt) and not hasattr(generator, "generators"):
+        prompt = prompt(bool(images))
     return str(generator.generate(images, prompt, output))

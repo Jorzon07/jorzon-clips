@@ -439,14 +439,8 @@ def clean_tags(raw, limit=12):
     return tags[:limit]
 
 
-def parse_long_video(text, duration, min_section=8.0):
-    """Validar el plan del vídeo largo: tramos en orden y sin solapes."""
-    try:
-        data = json.loads(text)
-        raw_sections = data["sections"]
-    except (ValueError, KeyError, TypeError) as error:
-        raise ClipJudgeError(f"Respuesta de la IA no válida: {text[:200]}") from error
-
+def clean_sections(raw_sections, duration, min_section=8.0):
+    """Tramos válidos, en orden y sin solapes (los que se pisan se unen)."""
     sections = []
     for item in raw_sections or []:
         try:
@@ -465,7 +459,6 @@ def parse_long_video(text, duration, min_section=8.0):
         })
 
     sections.sort(key=lambda s: s["start"])
-    # Si dos tramos se pisan, se unen (es el mismo momento).
     merged = []
     for section in sections:
         if merged and section["start"] < merged[-1]["end"]:
@@ -475,6 +468,18 @@ def parse_long_video(text, duration, min_section=8.0):
             last["chapter"] = last["chapter"] or section["chapter"]
             continue
         merged.append(section)
+    return merged
+
+
+def parse_long_video(text, duration, min_section=8.0):
+    """Validar el plan del vídeo largo: tramos en orden y sin solapes."""
+    try:
+        data = json.loads(text)
+        raw_sections = data["sections"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise ClipJudgeError(f"Respuesta de la IA no válida: {text[:200]}") from error
+
+    merged = clean_sections(raw_sections, duration, min_section)
 
     if not merged:
         raise ClipJudgeError("La IA no eligió ningún tramo para el vídeo.")
@@ -496,6 +501,53 @@ def parse_long_video(text, duration, min_section=8.0):
         "mood": clean_mood(data.get("mood")),
         "sections": merged,
     }
+
+
+EXTEND_PROMPT = """Eres editor de vídeos de YouTube. Estás montando un \
+vídeo con lo más destacado de un directo de {duration}. Ya elegiste \
+estos tramos (segundos del directo), que suman solo {current} minutos:
+{chosen}
+
+El vídeo debe durar entre {min_target} y {target} minutos. Añade tramos \
+NUEVOS de la transcripción que sumen unos {missing} minutos más: los \
+mejores momentos que quedan (humor, reacciones, jugadas, fallos, \
+tensión, historias), cada uno de 20 s a 4 min, empezando y terminando \
+en frases completas y SIN solaparse con los ya elegidos. Para cada uno: \
+start, end, score 0-100 y chapter (nombre corto si empieza una parte \
+nueva del vídeo, o "").
+
+Transcripción:
+{lines}
+"""
+
+EXTEND_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {"sections": LONG_VIDEO_SCHEMA["properties"]["sections"]},
+    "required": ["sections"],
+}
+
+
+def sections_minutes(sections):
+    return sum(s["end"] - s["start"] for s in sections) / 60
+
+
+def build_extend_prompt(transcript, duration, sections, target_minutes,
+                        max_chars=600000):
+    target = max(1, int(target_minutes))
+    current = sections_minutes(sections)
+    chosen = "\n".join(
+        f"- {s['start']:.0f}-{s['end']:.0f} ({s['chapter'] or 'sigue'})"
+        for s in sections
+    )
+    return EXTEND_PROMPT.format(
+        duration=_clock(duration),
+        current=round(current, 1),
+        chosen=chosen,
+        min_target=max(1, round(target * 0.75)),
+        target=target,
+        missing=max(1, round(target * 0.9 - current)),
+        lines=format_transcript(transcript, max_chars=max_chars) or "(sin voz)",
+    )
 
 
 class GeminiClipJudge:
@@ -559,7 +611,46 @@ class GeminiClipJudge:
             },
         }
         response = self._generate(body)
-        return parse_long_video(self._response_text(response), duration)
+        plan = parse_long_video(self._response_text(response), duration)
+
+        # Si se quedó corto y el directo da para más, pedir más tramos
+        # (pasa sobre todo con los modelos «lite» de respaldo).
+        enough = 0.75 * target_minutes
+        possible = duration / 60 * 0.6
+        for _ in range(2):
+            current = sections_minutes(plan["sections"])
+            if current >= enough or current >= possible:
+                break
+            log.info("Guion corto (%.1f min de %d): pidiendo más tramos",
+                     current, target_minutes)
+            try:
+                extra = self._extend(transcript, duration, plan["sections"],
+                                     target_minutes)
+            except ClipJudgeError as error:
+                log.warning("No se pudieron añadir tramos: %s", error)
+                break
+            merged = clean_sections(plan["sections"] + extra, duration)
+            if sections_minutes(merged) <= current + 0.5:
+                break
+            plan["sections"] = merged
+        return plan
+
+    def _extend(self, transcript, duration, sections, target_minutes):
+        prompt = build_extend_prompt(transcript, duration, sections, target_minutes)
+        body = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0.4,
+                "responseMimeType": "application/json",
+                "responseSchema": EXTEND_SCHEMA,
+            },
+        }
+        response = self._generate(body)
+        try:
+            raw = json.loads(self._response_text(response))["sections"]
+        except (ValueError, KeyError, TypeError) as error:
+            raise ClipJudgeError("Respuesta de la IA no válida") from error
+        return clean_sections(raw, duration)
 
     def test(self):
         """Comprobar la clave con una petición mínima. Devuelve el modelo."""

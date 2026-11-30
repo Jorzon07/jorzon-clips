@@ -385,11 +385,12 @@ class SettingsPage(QWidget):
             self.openai_quality_combo.addItem(label, value)
         openai_hint = QLabel(
             "La portada es una ilustración nueva (no un fotograma del "
-            "directo) que dibuja OpenAI con el estilo y la mascota de tu "
-            "portada de referencia, el logo del juego y una escena del "
-            "mejor momento que describe Gemini. Se paga cada imagen en tu "
-            "cuenta de OpenAI (platform.openai.com); la suscripción de "
-            "ChatGPT no sirve. Sin clave se crean miniaturas de plantilla."
+            "directo) con el estilo y la mascota de tu portada de "
+            "referencia, el logo del juego y una escena del mejor momento "
+            "que describe Gemini. Pollinations es gratis pero no ve tu "
+            "portada (la mascota sale de su descripción); Gemini sí la ve "
+            "y usa tu clave; OpenAI se paga por imagen. Si todos fallan, "
+            "se crean miniaturas de plantilla."
         )
         openai_hint.setObjectName("muted")
         openai_hint.setWordWrap(True)
@@ -412,6 +413,15 @@ class SettingsPage(QWidget):
             "Gato atigrado con visor VR de galaxia, auriculares y sudadera "
             "con corona (en inglés funciona mejor)"
         )
+        self.thumbnail_provider_combo = QComboBox()
+        for label, value in (
+            ("Automático (OpenAI → Gemini → Pollinations gratis)", "auto"),
+            ("Pollinations (gratis, sin cuenta)", "pollinations"),
+            ("Gemini (tu clave de Gemini)", "gemini"),
+            ("OpenAI (de pago)", "openai"),
+        ):
+            self.thumbnail_provider_combo.addItem(label, value)
+        youtube_form.addRow("Portada con", self.thumbnail_provider_combo)
         youtube_form.addRow("Clave de OpenAI", self.openai_key_input)
         youtube_form.addRow("", self.youtube_ai_thumbnail_check)
         youtube_form.addRow("Portada de referencia", reference_row)
@@ -665,6 +675,7 @@ class SettingsPage(QWidget):
         self.youtube_outro_input.setText(settings.youtube_outro_path)
         self.openai_key_input.setText(settings.openai_api_key)
         self.youtube_ai_thumbnail_check.setChecked(settings.youtube_ai_thumbnail)
+        self._select_data(self.thumbnail_provider_combo, settings.thumbnail_provider)
         self.youtube_reference_input.setText(settings.youtube_thumbnail_reference)
         self.youtube_mascot_input.setText(settings.youtube_mascot)
         self.openai_model_input.setText(settings.openai_image_model)
@@ -761,6 +772,7 @@ class SettingsPage(QWidget):
             youtube_outro_path=self.youtube_outro_input.text().strip(),
             openai_api_key=self.openai_key_input.text().strip(),
             youtube_ai_thumbnail=self.youtube_ai_thumbnail_check.isChecked(),
+            thumbnail_provider=self.thumbnail_provider_combo.currentData(),
             youtube_thumbnail_reference=self.youtube_reference_input.text().strip(),
             youtube_mascot=self.youtube_mascot_input.text().strip(),
             openai_image_model=(

@@ -40,8 +40,10 @@ from src.infrastructure.media.long_video_renderer import (
     detect_silences,
 )
 from src.infrastructure.media.media_probe import probe_duration
-from src.infrastructure.ai.image_generator import OpenAIThumbnailGenerator
-from src.infrastructure.ai.image_generator import build_illustration_prompt
+from src.infrastructure.ai.image_generator import (
+    build_illustration_prompt,
+    build_image_generator,
+)
 from src.infrastructure.media.thumbnail_maker import (
     generate_illustration,
     make_thumbnails,
@@ -90,7 +92,8 @@ class LongVideoWorker(QObject):
         """job: path, duration, model, language, api_key, gemini_model,
         context, target_minutes, output_dir, subtitles, music_path,
         music_volume, music_duck, intro, outro, use_gpu, camera_rect,
-        openai_api_key, openai_model, openai_quality, ai_thumbnail.
+        openai_api_key, openai_model, openai_quality, ai_thumbnail,
+        image_provider, gemini_image_model, thumbnail_reference, mascot.
         target_minutes es la duración máxima."""
         self._jobs.put(job)
 
@@ -224,24 +227,28 @@ class LongVideoWorker(QObject):
         thumbnail_folder = output.with_name(f"{output.stem} - miniaturas")
         ai_thumbnail = ""
         ai_error = ""
-        if job.get("openai_api_key") and job.get("ai_thumbnail"):
+        ai_service = ""
+        if job.get("ai_thumbnail"):
             self._say(path, "Creando la portada con IA…")
             reference = reference_image(job.get("thumbnail_reference", ""))
             try:
-                generator = OpenAIThumbnailGenerator(
-                    job["openai_api_key"], job.get("openai_model"),
+                generator = build_image_generator(
+                    job.get("image_provider", "auto"),
+                    job.get("openai_api_key", ""), job.get("openai_model"),
                     job.get("openai_quality", "medium"),
+                    job.get("api_key", ""), job.get("gemini_image_model"),
                 )
                 ai_thumbnail = generate_illustration(
                     thumbnail_folder, generator,
-                    build_illustration_prompt(
+                    lambda with_reference: build_illustration_prompt(
                         plan["game"] or job.get("game", ""),
                         plan["thumbnail_scene"], plan["mood"],
                         job.get("context", ""), job.get("mascot", ""),
-                        has_reference=reference is not None,
+                        has_reference=with_reference,
                     ),
                     reference,
                 )
+                ai_service = getattr(generator, "used", "")
             except Exception as error:
                 log.exception("No se pudo crear la portada con IA")
                 ai_error = str(error) or type(error).__name__
@@ -292,6 +299,7 @@ class LongVideoWorker(QObject):
             "thumbnail_scene": plan["thumbnail_scene"],
             "ai_thumbnail": ai_thumbnail,
             "ai_thumbnail_error": ai_error,
+            "ai_service": ai_service,
             "thumbnail_folder": str(thumbnail_folder),
         }
         output.with_suffix(".json").write_text(

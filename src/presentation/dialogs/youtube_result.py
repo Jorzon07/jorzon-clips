@@ -93,8 +93,8 @@ class YoutubeResultDialog(QDialog):
         self.ai_button = QPushButton("✨ Generar portada con IA")
         self.ai_button.setObjectName("primary")
         self.ai_button.setToolTip(
-            "OpenAI dibuja una portada nueva con el estilo y la mascota de "
-            "tu portada de referencia (se paga por imagen)"
+            "La IA dibuja una portada nueva con el estilo y la mascota de "
+            "tu portada de referencia"
         )
         self.ai_button.clicked.connect(self.generate_with_ai)
         game_row = QHBoxLayout()
@@ -219,14 +219,19 @@ class YoutubeResultDialog(QDialog):
             )
             return
 
-        prompt = build_illustration_prompt(
-            self.game_input.text(), self.scene_input.toPlainText(),
-            self._result.get("mood", ""), self._context, self._mascot,
-            has_reference=self._reference is not None,
-        )
+        game = self.game_input.text()
+        scene = self.scene_input.toPlainText()
+        mood = self._result.get("mood", "")
+
+        def prompt(with_reference):
+            return build_illustration_prompt(
+                game, scene, mood, self._context, self._mascot,
+                has_reference=with_reference,
+            )
+
         reference = self._reference
         self.ai_button.setEnabled(False)
-        self.ai_status.setText("Generando con OpenAI… (puede tardar un minuto)")
+        self.ai_status.setText("Dibujando la portada… (puede tardar un minuto)")
 
         def work():
             try:

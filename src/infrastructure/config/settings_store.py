@@ -76,6 +76,9 @@ class AppSettings:
     # Crear la portada con IA al hacer el vídeo (si hay clave): una
     # ilustración con el estilo y la mascota de la imagen de referencia.
     youtube_ai_thumbnail: bool = True
+    # auto: OpenAI (si hay clave) → Gemini → Pollinations (gratis).
+    thumbnail_provider: str = "auto"
+    gemini_image_model: str = "gemini-2.5-flash-image"
     youtube_thumbnail_reference: str = ""     # "" = data/referencia_miniatura.png
     youtube_mascot: str = ""                  # descripción de tu mascota
 

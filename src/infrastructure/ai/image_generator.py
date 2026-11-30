@@ -11,6 +11,7 @@ import io
 import json
 import uuid
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -82,9 +83,10 @@ mascot exactly as it appears there (same character design and \
 clothes). Do NOT copy its game, logo, monsters or other characters: \
 the new thumbnail is about the game and scene described below."""
 
-NO_REFERENCE_RULE = """Style: vibrant cartoon illustration like a top \
-gaming YouTube thumbnail, neon glow, thick clean outlines, cinematic \
-lighting."""
+NO_REFERENCE_RULE = """Style: vibrant cartoon digital illustration like \
+a top gaming YouTube thumbnail, glossy semi-3D shading, thick clean \
+outlines, intense neon purple and blue glow with red and orange accent \
+lights, dark atmospheric background, cinematic lighting, high contrast."""
 
 DEFAULT_MASCOT = (
     "a cute tabby cat with a futuristic VR visor showing a galaxy, "
@@ -272,3 +274,174 @@ class OpenAIThumbnailGenerator:
             raise ImageGeneratorError(
                 f"No se pudo conectar con OpenAI: {error}"
             ) from error
+
+
+# --- Opciones gratuitas -------------------------------------------------------
+
+GEMINI_IMAGE_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+DEFAULT_GEMINI_IMAGE_MODEL = "gemini-2.5-flash-image"
+POLLINATIONS_URL = "https://image.pollinations.ai/prompt/"
+
+def _http(request, timeout, service):
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as reply:
+            return reply.read(), reply.headers.get("Content-Type", "")
+    except urllib.error.HTTPError as error:
+        try:
+            detail = error.read().decode("utf-8", "replace")[:300]
+        except Exception:
+            detail = str(error)
+        log.warning("%s %s: %s", service, error.code, detail)
+        if error.code == 429:
+            raise ImageGeneratorError(
+                f"{service}: sin cuota gratuita ahora mismo (prueba más tarde)."
+            ) from error
+        raise ImageGeneratorError(
+            f"{service} respondió con un error ({error.code}): {detail[:150]}"
+        ) from error
+    except (urllib.error.URLError, TimeoutError, OSError) as error:
+        raise ImageGeneratorError(f"No se pudo conectar con {service}: {error}") from error
+
+
+def _save_image(data, output):
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fit_16_9(data).save(output, "JPEG", quality=92, optimize=True)
+    except Exception as error:
+        raise ImageGeneratorError("La respuesta no era una imagen.") from error
+    return output
+
+
+class GeminiImageGenerator:
+    """Modelo de imágenes de Gemini, con la clave que ya usa la app.
+    Recibe tu portada de referencia. Que sea gratis depende de la cuota
+    de tu cuenta de Google AI Studio."""
+
+    name = "Gemini"
+    uses_images = True
+
+    def __init__(self, api_key, model=DEFAULT_GEMINI_IMAGE_MODEL, timeout=240):
+        if not (api_key or "").strip():
+            raise ImageGeneratorError("Falta la clave de Gemini.")
+        self.api_key = api_key.strip()
+        self.model = (model or DEFAULT_GEMINI_IMAGE_MODEL).strip()
+        self.timeout = timeout
+
+    def generate(self, images, prompt, output):
+        parts = [{"text": prompt}] + [
+            {"inline_data": {
+                "mime_type": "image/png",
+                "data": base64.b64encode(_png_bytes(image)).decode("ascii"),
+            }}
+            for image in images
+        ]
+        body = {
+            "contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {
+                "responseModalities": ["IMAGE"],
+                "imageConfig": {"aspectRatio": "16:9"},
+            },
+        }
+        request = urllib.request.Request(
+            GEMINI_IMAGE_URL.format(model=self.model),
+            data=json.dumps(body).encode("utf-8"), method="POST",
+            headers={"Content-Type": "application/json",
+                     "x-goog-api-key": self.api_key},
+        )
+        raw, _ = _http(request, self.timeout, "Gemini")
+        try:
+            response = json.loads(raw.decode("utf-8"))
+            for part in response["candidates"][0]["content"]["parts"]:
+                inline = part.get("inlineData") or part.get("inline_data")
+                if inline and inline.get("data"):
+                    data = base64.b64decode(inline["data"])
+                    break
+            else:
+                raise KeyError("sin imagen")
+        except (ValueError, KeyError, IndexError, TypeError) as error:
+            raise ImageGeneratorError("Gemini no devolvió ninguna imagen.") from error
+        log.info("Portada con Gemini (%s): %s", self.model, Path(output).name)
+        return _save_image(data, output)
+
+
+class PollinationsGenerator:
+    """pollinations.ai: gratis y sin cuenta, pero solo recibe texto (no
+    ve tu portada de referencia: la mascota sale de su descripción)."""
+
+    name = "Pollinations"
+    uses_images = False
+
+    def __init__(self, model="flux", timeout=180, seed=None):
+        self.model = model
+        self.timeout = timeout
+        self.seed = seed
+
+    def url(self, prompt):
+        text = " ".join(prompt.split())[:1800]
+        params = urllib.parse.urlencode({
+            "width": 1280, "height": 720, "model": self.model,
+            "nologo": "true", "enhance": "false",
+            "seed": self.seed if self.seed is not None else uuid.uuid4().int % 10**8,
+        })
+        return POLLINATIONS_URL + urllib.parse.quote(text, safe="") + "?" + params
+
+    def generate(self, images, prompt, output):
+        request = urllib.request.Request(
+            self.url(prompt), headers={"User-Agent": "JorzonClips/1.0"}
+        )
+        data, content_type = _http(request, self.timeout, "Pollinations")
+        if not content_type.startswith("image/"):
+            raise ImageGeneratorError("Pollinations no devolvió una imagen.")
+        log.info("Portada con Pollinations (%s): %s", self.model, Path(output).name)
+        return _save_image(data, output)
+
+
+class FallbackGenerator:
+    """Probar varios servicios en orden hasta que uno funcione.
+
+    prompt puede ser una función prompt(con_referencia) para dar a cada
+    servicio el texto adecuado (con o sin imagen de referencia)."""
+
+    def __init__(self, generators):
+        self.generators = list(generators)
+        self.used = ""
+
+    def generate(self, images, prompt, output):
+        errors = []
+        for generator in self.generators:
+            uses_images = getattr(generator, "uses_images", True)
+            send = list(images) if uses_images else []
+            text = prompt(bool(send)) if callable(prompt) else prompt
+            try:
+                result = generator.generate(send, text, output)
+            except ImageGeneratorError as error:
+                errors.append(f"{getattr(generator, 'name', '?')}: {error}")
+                continue
+            self.used = getattr(generator, "name", "")
+            return result
+        raise ImageGeneratorError(" / ".join(errors) or "No hay ningún servicio de imágenes.")
+
+
+OpenAIThumbnailGenerator.name = "OpenAI"
+OpenAIThumbnailGenerator.uses_images = True
+
+PROVIDERS = ("auto", "openai", "gemini", "pollinations")
+
+
+def build_image_generator(provider="auto", openai_key="", openai_model="",
+                          openai_quality="medium", gemini_key="",
+                          gemini_model=""):
+    """El generador según Configuración. «auto»: OpenAI si hay clave,
+    luego Gemini (con tu clave) y, si fallan, Pollinations (gratis)."""
+    chain = []
+    if provider in ("auto", "openai") and (openai_key or "").strip():
+        chain.append(OpenAIThumbnailGenerator(openai_key, openai_model, openai_quality))
+    if provider in ("auto", "gemini") and (gemini_key or "").strip():
+        chain.append(GeminiImageGenerator(gemini_key, gemini_model))
+    if provider in ("auto", "pollinations"):
+        chain.append(PollinationsGenerator())
+    if not chain:
+        names = {"openai": "OpenAI", "gemini": "Gemini"}
+        raise ImageGeneratorError(f"Falta la clave de {names.get(provider, provider)}.")
+    return FallbackGenerator(chain)

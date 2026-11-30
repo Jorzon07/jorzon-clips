@@ -127,6 +127,9 @@ def test_crear_video_de_youtube_desde_grabaciones(app, tmp_path, monkeypatch):  
     ai_calls = []
 
     class FakeGenerator:
+        name = "Falso"
+        uses_images = True
+
         def __init__(self, key, model=None, quality="medium"):
             ai_calls.append((key, model, quality))
 
@@ -140,7 +143,12 @@ def test_crear_video_de_youtube_desde_grabaciones(app, tmp_path, monkeypatch):  
     DEFAULT_REFERENCE.parent.mkdir(parents=True, exist_ok=True)
     Image.new("RGB", (1672, 941), "purple").save(DEFAULT_REFERENCE)
 
-    monkeypatch.setattr(worker_module, "OpenAIThumbnailGenerator", FakeGenerator)
+    from src.infrastructure.ai.image_generator import FallbackGenerator
+
+    def fake_build(provider, openai_key, openai_model, quality, *rest):
+        return FallbackGenerator([FakeGenerator(openai_key, openai_model, quality)])
+
+    monkeypatch.setattr(worker_module, "build_image_generator", fake_build)
 
     window = main.JorzonClips()
     window.save_window_geometry = lambda: None
@@ -196,7 +204,7 @@ def test_crear_video_de_youtube_desde_grabaciones(app, tmp_path, monkeypatch):  
         assert sizes == [(1672, 941)]
         assert '"R.E.P.O."' in prompt and "huge monster" in prompt
         assert "ILLUSTRATION" in prompt and "ART STYLE" in prompt
-        assert "Portada con IA incluida" in window.youtube_status_label.text()
+        assert "Portada con IA incluida (Falso)" in window.youtube_status_label.text()
         assert result["game"] == "R.E.P.O."
 
         from src.presentation.dialogs.youtube_result import YoutubeResultDialog
@@ -209,7 +217,9 @@ def test_crear_video_de_youtube_desde_grabaciones(app, tmp_path, monkeypatch):  
 
         # Sin clave avisa; con un generador falso dibuja otra portada.
         from dataclasses import replace
-        window.settings = replace(window.settings, openai_api_key="")
+        window.settings = replace(
+            window.settings, openai_api_key="", thumbnail_provider="openai"
+        )
         dialog = YoutubeResultDialog(
             result, window, ai_factory=window.make_image_generator
         )
