@@ -330,11 +330,12 @@ class SettingsPage(QWidget):
         )
 
         self.youtube_auto_check = QCheckBox(
-            "Crear el vídeo para YouTube al terminar de grabar"
+            "Crear el vídeo para YouTube (con título y miniatura) al "
+            "terminar el directo"
         )
         self.youtube_minutes_input = QSpinBox()
         self.youtube_minutes_input.setRange(3, 60)
-        self.youtube_minutes_input.setSuffix(" minutos (aprox.)")
+        self.youtube_minutes_input.setSuffix(" minutos como máximo")
         self.youtube_subtitles_check = QCheckBox("Subtítulos")
         self.youtube_music_check = QCheckBox(
             "Música de fondo (la misma canción o carpeta que los Shorts)"
@@ -358,7 +359,7 @@ class SettingsPage(QWidget):
             return row
 
         youtube_form.addRow("", self.youtube_auto_check)
-        youtube_form.addRow("Duración", self.youtube_minutes_input)
+        youtube_form.addRow("Duración máxima", self.youtube_minutes_input)
         youtube_form.addRow("", self.youtube_subtitles_check)
         youtube_form.addRow("", self.youtube_music_check)
         youtube_form.addRow(
@@ -387,11 +388,16 @@ class SettingsPage(QWidget):
             "OpenAI dos o tres fotogramas reales del directo, con tu cámara, "
             "y te devuelve una miniatura al estilo ChatGPT. Se paga cada "
             "imagen en tu cuenta de OpenAI (platform.openai.com); la "
-            "suscripción de ChatGPT no sirve. Solo se envía al pulsar el botón."
+            "suscripción de ChatGPT no sirve. Con la casilla de arriba se "
+            "genera una sola, automáticamente, al terminar el vídeo."
         )
         openai_hint.setObjectName("muted")
         openai_hint.setWordWrap(True)
+        self.youtube_ai_thumbnail_check = QCheckBox(
+            "Crear también la miniatura con IA al hacer el vídeo"
+        )
         youtube_form.addRow("Clave de OpenAI", self.openai_key_input)
+        youtube_form.addRow("", self.youtube_ai_thumbnail_check)
         youtube_form.addRow("Modelo de imagen", self.openai_model_input)
         youtube_form.addRow("Calidad", self.openai_quality_combo)
         youtube_form.addRow("", openai_hint)
@@ -640,6 +646,7 @@ class SettingsPage(QWidget):
         self.youtube_intro_input.setText(settings.youtube_intro_path)
         self.youtube_outro_input.setText(settings.youtube_outro_path)
         self.openai_key_input.setText(settings.openai_api_key)
+        self.youtube_ai_thumbnail_check.setChecked(settings.youtube_ai_thumbnail)
         self.openai_model_input.setText(settings.openai_image_model)
         self._select_data(self.openai_quality_combo, settings.openai_image_quality)
         self.gemini_key_input.setText(settings.gemini_api_key)
@@ -733,6 +740,7 @@ class SettingsPage(QWidget):
             youtube_intro_path=self.youtube_intro_input.text().strip(),
             youtube_outro_path=self.youtube_outro_input.text().strip(),
             openai_api_key=self.openai_key_input.text().strip(),
+            youtube_ai_thumbnail=self.youtube_ai_thumbnail_check.isChecked(),
             openai_image_model=(
                 self.openai_model_input.text().strip() or "gpt-image-1"
             ),

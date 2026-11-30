@@ -6,6 +6,7 @@ from src.domain.services.long_video import (
     Piece,
     chapters,
     chapters_text,
+    limit_sections,
     merge_close,
     output_offsets,
     pad_sections,
@@ -42,7 +43,8 @@ TRANSCRIPT = {"language": "es", "segments": [
 def test_prompt_has_target_and_transcript():
     prompt = build_long_video_prompt(TRANSCRIPT, 2 * 3600, target_minutes=12,
                                      context="Minecraft")
-    assert "unos 12 minutos" in prompt and "entre 8 y 17" in prompt
+    assert "como máximo 12 minutos" in prompt and "entre 9 y 12" in prompt
+    assert "NUNCA pasar de 12" in prompt
     assert "2:00:00" in prompt and "Minecraft" in prompt
     assert "[100.0-102.0] ¡no puede ser!" in prompt
 
@@ -99,6 +101,20 @@ def test_remove_dead_time_cuts_long_silences_with_margin():
         Piece(19.6, 40.4, ""),
         Piece(40.6, 58.4, ""),
     ]
+
+
+def test_limit_sections_drops_worst_until_it_fits():
+    sections = [
+        {"start": 0, "end": 600, "score": 90, "chapter": "Inicio"},
+        {"start": 1000, "end": 1900, "score": 40, "chapter": "Relleno"},
+        {"start": 2000, "end": 2600, "score": 60, "chapter": ""},
+        {"start": 3000, "end": 3600, "score": 80, "chapter": "Final"},
+    ]
+    kept = limit_sections(sections, 30 * 60)
+    assert [s["start"] for s in kept] == [0, 2000, 3000]
+    # El capítulo del tramo quitado pasa al siguiente.
+    assert kept[1]["chapter"] == "Relleno"
+    assert limit_sections(sections, 99999) == sections
 
 
 def test_merge_close_joins_tiny_gaps():

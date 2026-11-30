@@ -62,8 +62,9 @@ class AppSettings:
     vod_max_moments: int = 8
 
     # Vídeo largo para YouTube (16:9) con lo mejor del directo.
-    youtube_auto: bool = False                # crearlo al terminar de grabar
-    youtube_target_minutes: int = 15
+    youtube_auto: bool = True                 # crearlo al terminar de grabar
+    youtube_target_minutes: int = 40          # duración máxima
+
     youtube_subtitles: bool = True
     youtube_music: bool = True                # usa la música de los Shorts
     youtube_intro_path: str = ""
@@ -72,6 +73,8 @@ class AppSettings:
     openai_api_key: str = ""
     openai_image_model: str = "gpt-image-1"
     openai_image_quality: str = "medium"      # low, medium o high
+    # Crear también una miniatura con IA al hacer el vídeo (si hay clave).
+    youtube_ai_thumbnail: bool = True
 
     # Limpieza: borrar vídeo, Short y miniatura de los clips descartados.
     delete_discarded: bool = True

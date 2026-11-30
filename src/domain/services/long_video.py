@@ -98,6 +98,24 @@ def merge_close(pieces, gap=0.6):
     return merged
 
 
+def limit_sections(sections, max_seconds):
+    """Quitar los tramos con menos nota hasta que quepan en max_seconds.
+
+    Por si Gemini se pasa de la duración máxima. Mantiene el orden
+    cronológico; si se quita un tramo con capítulo, el capítulo pasa al
+    siguiente tramo que quede (si no tenía uno propio)."""
+    kept = list(sections)
+    total = sum(s["end"] - s["start"] for s in kept)
+    while kept and total > max_seconds:
+        worst = min(kept, key=lambda s: (s.get("score", 0), -(s["end"] - s["start"])))
+        index = kept.index(worst)
+        kept.pop(index)
+        total -= worst["end"] - worst["start"]
+        if worst.get("chapter") and index < len(kept) and not kept[index].get("chapter"):
+            kept[index] = {**kept[index], "chapter": worst["chapter"]}
+    return kept
+
+
 def plan_pieces(sections, silences, duration):
     """De los tramos de Gemini a los trozos que se renderizan."""
     padded = pad_sections(sections, duration)

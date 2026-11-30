@@ -583,6 +583,10 @@ class AutoClipsMixin:
 
     def on_vod_failed(self, path, error):
         self.vod_repository.set_status(path, VOD_ERROR, error=error)
+        # El vídeo de YouTube no depende de los Shorts: intentarlo igual.
+        if self.settings.youtube_auto and not self.youtube_done(path) \
+                and not self.youtube_in_progress(path):
+            self.start_long_video(path, quiet=True)
         text = (
             f"No se pudo analizar el directo {Path(path).name}: {error[:200]}. "
             "La grabación no se ha borrado; puedes reintentarlo desde "

@@ -341,7 +341,8 @@ def parse_verdict(text):
 LONG_VIDEO_PROMPT = """Eres editor de vídeos de YouTube de un streamer \
 hispanohablante pequeño. Te paso la transcripción completa (con segundos) \
 de un directo de {duration}. Hay que convertirlo en UN vídeo horizontal \
-para YouTube de unos {target} minutos con lo mejor del directo.
+para YouTube de como máximo {target} minutos con lo más destacado del \
+directo.
 
 Sobre el canal: {context}
 
@@ -354,9 +355,9 @@ sin cortar frases; entre 20 s y 4 min por tramo;
 - descarta la charla de relleno, la logística (\"¿me oís?\", saludos \
 largos, esperas, cargas), los problemas técnicos y lo que solo entiende \
 quien estaba ahí;
-- la suma de los tramos debe acercarse a {target} minutos (entre \
-{min_target} y {max_target}); si el directo no da para tanto, mejor más \
-corto que con relleno.
+- la suma de los tramos debe quedar entre {min_target} y {target} \
+minutos y NUNCA pasar de {target}; si el directo no da para tanto, \
+mejor más corto que con relleno.
 
 Para cada tramo: start y end en segundos del directo, score 0-100 y \
 chapter: nombre corto del capítulo en español (máx. 40 caracteres) si \
@@ -408,14 +409,13 @@ LONG_VIDEO_SCHEMA = {
 }
 
 
-def build_long_video_prompt(transcript, duration, target_minutes=15,
+def build_long_video_prompt(transcript, duration, target_minutes=40,
                             context="", max_chars=600000):
     target = max(1, int(target_minutes))
     return LONG_VIDEO_PROMPT.format(
         duration=_clock(duration),
         target=target,
-        min_target=max(1, round(target * 0.7)),
-        max_target=round(target * 1.3) + 1,
+        min_target=max(1, round(target * 0.75)),
         context=context.strip() or "sin información",
         lines=format_transcript(transcript, max_chars=max_chars) or "(sin voz)",
     )
@@ -532,7 +532,7 @@ class GeminiClipJudge:
         response = self._generate(body)
         return parse_moments(self._response_text(response), duration, max_moments)
 
-    def plan_long_video(self, transcript, duration, target_minutes=15,
+    def plan_long_video(self, transcript, duration, target_minutes=40,
                         context=""):
         """Elegir los tramos, capítulos, título y textos del vídeo largo."""
         prompt = build_long_video_prompt(

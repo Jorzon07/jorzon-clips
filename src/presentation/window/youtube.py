@@ -93,6 +93,10 @@ class YoutubeMixin:
             "outro": settings.youtube_outro_path,
             "use_gpu": True,
             "camera_rect": settings.camera_rect,
+            "openai_api_key": settings.openai_api_key.strip(),
+            "openai_model": settings.openai_image_model,
+            "openai_quality": settings.openai_image_quality,
+            "ai_thumbnail": settings.youtube_ai_thumbnail,
         })
 
         text = f"Vídeo para YouTube en cola: {recording.name}"
@@ -119,8 +123,9 @@ class YoutubeMixin:
         answer = QMessageBox.question(
             self, "Vídeo para YouTube",
             "Gemini elegirá los mejores tramos del directo y se montará un "
-            f"vídeo horizontal de unos {self.settings.youtube_target_minutes} "
-            "minutos sin tiempos muertos. Con un directo largo tarda un "
+            "vídeo horizontal de como máximo "
+            f"{self.settings.youtube_target_minutes} minutos sin tiempos "
+            "muertos, con título y miniaturas. Con un directo largo tarda un "
             "rato; puedes seguir usando el PC.\n\n¿Continuar?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
@@ -151,7 +156,12 @@ class YoutubeMixin:
             self.refresh_recordings()
             deleted = f" Grabación completa borrada ({freed / 1e9:.1f} GB)."
 
-        text = f"Vídeo para YouTube listo: «{result['title']}».{deleted}"
+        extra = ""
+        if result.get("ai_thumbnail"):
+            extra = " Miniatura con IA incluida."
+        elif result.get("ai_thumbnail_error"):
+            extra = f" (La miniatura con IA falló: {result['ai_thumbnail_error'][:120]})"
+        text = f"Vídeo para YouTube listo: «{result['title']}».{extra}{deleted}"
         self.set_youtube_status(text)
         self.show_obs_message(text, 12000)
         self._update_youtube_result_button()

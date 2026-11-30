@@ -95,6 +95,7 @@ def test_crear_video_de_youtube_desde_grabaciones(app, tmp_path, monkeypatch):  
         "youtube_intro_path": str(intro),
         "short_music_path": str(song),
         "youtube_target_minutes": 5,
+        "openai_api_key": "sk-falsa",
     }))
 
     import src.application.long_video_worker as worker_module
@@ -118,6 +119,20 @@ def test_crear_video_de_youtube_desde_grabaciones(app, tmp_path, monkeypatch):  
         original(self, use_gpu=False, **kwargs)
 
     monkeypatch.setattr(worker_module.LongVideoRenderer, "__init__", cpu_only)
+
+    # OpenAI falso: la miniatura con IA se crea sola al hacer el vídeo.
+    from PIL import Image
+    ai_calls = []
+
+    class FakeGenerator:
+        def __init__(self, key, model=None, quality="medium"):
+            ai_calls.append((key, model, quality))
+
+        def generate(self, images, prompt, output):
+            Image.new("RGB", (1280, 720), "orange").save(output)
+            return output
+
+    monkeypatch.setattr(worker_module, "OpenAIThumbnailGenerator", FakeGenerator)
 
     window = main.JorzonClips()
     window.save_window_geometry = lambda: None
@@ -163,11 +178,12 @@ def test_crear_video_de_youtube_desde_grabaciones(app, tmp_path, monkeypatch):  
         # La grabación no se borra al crearlo a mano.
         assert stream.is_file()
         assert not window.youtube_result_button.isHidden()
-        assert "listo" in window.youtube_status_label.text()
 
-        # Tres propuestas de miniatura 1280x720.
+        # Tres propuestas de miniatura 1280x720 y una con IA.
         assert len(result["thumbnails"]) == 3
-        from PIL import Image
+        assert result["ai_thumbnail"].endswith("miniatura_ia_1.jpg")
+        assert ai_calls == [("sk-falsa", "gpt-image-1", "medium")]
+        assert "Miniatura con IA incluida" in window.youtube_status_label.text()
         for path in result["thumbnails"]:
             assert Image.open(path).size == (1280, 720)
 
@@ -187,6 +203,8 @@ def test_crear_video_de_youtube_desde_grabaciones(app, tmp_path, monkeypatch):  
         dialog.close()
 
         # Con IA: sin clave avisa; con un generador falso crea la imagen.
+        from dataclasses import replace
+        window.settings = replace(window.settings, openai_api_key="")
         dialog = YoutubeResultDialog(
             result, window, ai_factory=window.make_image_generator
         )
@@ -222,8 +240,10 @@ def test_configuracion_del_video_de_youtube(app, tmp_path):  # noqa: F811
 
     page = SettingsPage(AppSettings())
     page.load(AppSettings())
-    assert not page.youtube_auto_check.isChecked()
-    assert page.youtube_minutes_input.value() == 15
+    # Por defecto: automático al terminar el directo, máximo 40 minutos.
+    assert page.youtube_auto_check.isChecked()
+    assert page.youtube_minutes_input.value() == 40
+    assert page.youtube_ai_thumbnail_check.isChecked()
 
     page.youtube_intro_input.setText(str(tmp_path / "no_existe.mp4"))
     assert "Intro" in page._validate(page.current_settings())

@@ -22,6 +22,7 @@ from PySide6.QtCore import QObject, Signal
 
 from src.domain.services.long_video import (
     chapters,
+    limit_sections,
     plan_pieces,
     remap_words,
     total_duration,
@@ -38,7 +39,12 @@ from src.infrastructure.media.long_video_renderer import (
     detect_silences,
 )
 from src.infrastructure.media.media_probe import probe_duration
-from src.infrastructure.media.thumbnail_maker import make_thumbnails
+from src.infrastructure.ai.image_generator import OpenAIThumbnailGenerator
+from src.infrastructure.ai.image_generator import build_prompt as build_image_prompt
+from src.infrastructure.media.thumbnail_maker import (
+    generate_ai_thumbnail,
+    make_thumbnails,
+)
 
 
 log = get_logger("youtube")
@@ -81,7 +87,9 @@ class LongVideoWorker(QObject):
     def enqueue(self, job):
         """job: path, duration, model, language, api_key, gemini_model,
         context, target_minutes, output_dir, subtitles, music_path,
-        music_volume, music_duck, intro, outro, use_gpu, camera_rect."""
+        music_volume, music_duck, intro, outro, use_gpu, camera_rect,
+        openai_api_key, openai_model, openai_quality, ai_thumbnail.
+        target_minutes es la duración máxima."""
         self._jobs.put(job)
 
     def busy(self):
@@ -143,13 +151,21 @@ class LongVideoWorker(QObject):
         judge = GeminiClipJudge(job["api_key"], job.get("gemini_model"), timeout=300)
         plan = judge.plan_long_video(
             transcript, duration,
-            target_minutes=job.get("target_minutes", 15),
+            target_minutes=job.get("target_minutes", 40),
             context=job.get("context", ""),
         )
         log.info(
             "Plan de YouTube (%s): «%s», %d tramos", judge.model,
             plan["title"], len(plan["sections"]),
         )
+
+        # Nunca más largo que la duración máxima.
+        max_seconds = job.get("target_minutes", 40) * 60
+        sections = limit_sections(plan["sections"], max_seconds)
+        if len(sections) < len(plan["sections"]):
+            log.info("Quitados %d tramos para no pasar de %d min",
+                     len(plan["sections"]) - len(sections), max_seconds // 60)
+        plan["sections"] = sections
 
         # 3. Tiempos muertos.
         self._say(path, "Buscando tiempos muertos…")
@@ -217,6 +233,28 @@ class LongVideoWorker(QObject):
             log.exception("No se pudieron crear las miniaturas")
             thumbnails = []
 
+        # Miniatura con IA (OpenAI), si hay clave. Si falla, quedan las
+        # de plantilla.
+        ai_thumbnail = ""
+        ai_error = ""
+        if job.get("openai_api_key") and job.get("ai_thumbnail") and thumbnails:
+            self._say(path, "Generando la miniatura con IA…")
+            try:
+                generator = OpenAIThumbnailGenerator(
+                    job["openai_api_key"], job.get("openai_model"),
+                    job.get("openai_quality", "medium"),
+                )
+                ai_thumbnail = generate_ai_thumbnail(
+                    thumbnail_folder, generator,
+                    build_image_prompt(
+                        plan["thumbnail_text"], plan["title"], plan["mood"],
+                        job.get("context", ""),
+                    ),
+                )
+            except Exception as error:
+                log.exception("No se pudo generar la miniatura con IA")
+                ai_error = str(error) or type(error).__name__
+
         # 6. Textos para publicar.
         intro_length = (probe_duration(intro) or 0.0) if intro else 0.0
         chapter_items = chapters(pieces, intro=intro_length)
@@ -243,6 +281,8 @@ class LongVideoWorker(QObject):
             "pieces": [[p.start, p.end, p.chapter] for p in pieces],
             "music": track or "",
             "thumbnails": thumbnails,
+            "ai_thumbnail": ai_thumbnail,
+            "ai_thumbnail_error": ai_error,
             "thumbnail_folder": str(thumbnail_folder),
         }
         output.with_suffix(".json").write_text(
