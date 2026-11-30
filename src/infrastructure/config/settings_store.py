@@ -65,7 +65,7 @@ class AppSettings:
     youtube_auto: bool = True                 # crearlo al terminar de grabar
     youtube_target_minutes: int = 40          # duración máxima
 
-    youtube_subtitles: bool = True
+    youtube_subtitles: bool = False
     youtube_music: bool = True                # usa la música de los Shorts
     youtube_intro_path: str = ""
     youtube_outro_path: str = ""
@@ -73,8 +73,11 @@ class AppSettings:
     openai_api_key: str = ""
     openai_image_model: str = "gpt-image-1"
     openai_image_quality: str = "medium"      # low, medium o high
-    # Crear también una miniatura con IA al hacer el vídeo (si hay clave).
+    # Crear la portada con IA al hacer el vídeo (si hay clave): una
+    # ilustración con el estilo y la mascota de la imagen de referencia.
     youtube_ai_thumbnail: bool = True
+    youtube_thumbnail_reference: str = ""     # "" = data/referencia_miniatura.png
+    youtube_mascot: str = ""                  # descripción de tu mascota
 
     # Limpieza: borrar vídeo, Short y miniatura de los clips descartados.
     delete_discarded: bool = True

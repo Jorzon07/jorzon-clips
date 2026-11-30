@@ -52,6 +52,8 @@ PLAN = {
     "description": "Lo mejor del directo.",
     "tags": ["gaming", "humor"],
     "thumbnail_text": "NO PUEDE SER",
+    "game": "R.E.P.O.",
+    "thumbnail_scene": "A huge monster chases three tiny robots",
     "mood": "gracioso",
     "sections": [
         {"start": 1.0, "end": 25.0, "score": 80, "chapter": "Empieza"},
@@ -129,8 +131,14 @@ def test_crear_video_de_youtube_desde_grabaciones(app, tmp_path, monkeypatch):  
             ai_calls.append((key, model, quality))
 
         def generate(self, images, prompt, output):
+            ai_calls.append(([image.size for image in images], prompt))
             Image.new("RGB", (1280, 720), "orange").save(output)
             return output
+
+    # Tu portada de referencia (estilo y mascota).
+    from src.infrastructure.media.thumbnail_maker import DEFAULT_REFERENCE
+    DEFAULT_REFERENCE.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (1672, 941), "purple").save(DEFAULT_REFERENCE)
 
     monkeypatch.setattr(worker_module, "OpenAIThumbnailGenerator", FakeGenerator)
 
@@ -179,30 +187,27 @@ def test_crear_video_de_youtube_desde_grabaciones(app, tmp_path, monkeypatch):  
         assert stream.is_file()
         assert not window.youtube_result_button.isHidden()
 
-        # Tres propuestas de miniatura 1280x720 y una con IA.
-        assert len(result["thumbnails"]) == 3
+        # La portada es una ilustración con IA a partir de la referencia
+        # (no un fotograma): no se crean las de plantilla.
         assert result["ai_thumbnail"].endswith("miniatura_ia_1.jpg")
-        assert ai_calls == [("sk-falsa", "gpt-image-1", "medium")]
-        assert "Miniatura con IA incluida" in window.youtube_status_label.text()
-        for path in result["thumbnails"]:
-            assert Image.open(path).size == (1280, 720)
+        assert result["thumbnails"] == []
+        assert ai_calls[0] == ("sk-falsa", "gpt-image-1", "medium")
+        sizes, prompt = ai_calls[1]
+        assert sizes == [(1672, 941)]
+        assert '"R.E.P.O."' in prompt and "huge monster" in prompt
+        assert "ILLUSTRATION" in prompt and "ART STYLE" in prompt
+        assert "Portada con IA incluida" in window.youtube_status_label.text()
+        assert result["game"] == "R.E.P.O."
 
         from src.presentation.dialogs.youtube_result import YoutubeResultDialog
         dialog = YoutubeResultDialog(result, window)
         assert dialog.title_input.text() == "Mi directo: no puede ser"
         assert "0:00 Empieza" in dialog.description_input.toPlainText()
-        assert all(not b.isHidden() for b in dialog.thumbnail_buttons)
-
-        # Rehacer las miniaturas con otro texto (sin la grabación).
-        before = open(result["thumbnails"][0], "rb").read()
-        dialog.thumbnail_input.setText("Casi me muero")
-        dialog.redo_thumbnails()
-        assert open(result["thumbnails"][0], "rb").read() != before
-        saved = json.loads(open(video[:-4] + ".json", encoding="utf-8").read())
-        assert saved["thumbnail_text"] == "Casi me muero"
+        assert not dialog.ai_buttons[0].isHidden()
+        assert all(b.isHidden() for b in dialog.thumbnail_buttons)
         dialog.close()
 
-        # Con IA: sin clave avisa; con un generador falso crea la imagen.
+        # Sin clave avisa; con un generador falso dibuja otra portada.
         from dataclasses import replace
         window.settings = replace(window.settings, openai_api_key="")
         dialog = YoutubeResultDialog(
@@ -213,21 +218,24 @@ def test_crear_video_de_youtube_desde_grabaciones(app, tmp_path, monkeypatch):  
 
         prompts = []
 
-        class FakeGenerator:
+        class OtherGenerator:
             def generate(self, images, prompt, output):
-                prompts.append(prompt)
+                prompts.append((len(images), prompt))
                 Image.new("RGB", (1280, 720), "purple").save(output)
                 return output
 
         dialog = YoutubeResultDialog(
-            result, window, ai_factory=FakeGenerator, context="Minecraft"
+            result, window, ai_factory=OtherGenerator, context="REPO",
+            reference=DEFAULT_REFERENCE, mascot="a cat with a VR visor",
         )
+        dialog.game_input.setText("Minecraft")
         dialog.generate_with_ai()
         assert not dialog.ai_button.isEnabled()
         assert pump(app, 10, until=dialog.ai_button.isEnabled)
-        assert "Lista" in dialog.ai_status.text()
-        assert not dialog.ai_buttons[0].isHidden()
-        assert '"NO PUEDE SER"' in prompts[0] and "Minecraft" in prompts[0]
+        assert "Lista: miniatura_ia_2.jpg" in dialog.ai_status.text()
+        count, prompt = prompts[0]
+        assert count == 1 and '"Minecraft"' in prompt
+        assert "a cat with a VR visor" in prompt
         dialog.close()
     finally:
         window.close()
@@ -244,6 +252,8 @@ def test_configuracion_del_video_de_youtube(app, tmp_path):  # noqa: F811
     assert page.youtube_auto_check.isChecked()
     assert page.youtube_minutes_input.value() == 40
     assert page.youtube_ai_thumbnail_check.isChecked()
+    # Sin subtítulos en el vídeo largo.
+    assert not page.youtube_subtitles_check.isChecked()
 
     page.youtube_intro_input.setText(str(tmp_path / "no_existe.mp4"))
     assert "Intro" in page._validate(page.current_settings())
@@ -252,7 +262,9 @@ def test_configuracion_del_video_de_youtube(app, tmp_path):  # noqa: F811
     page.youtube_intro_input.setText(str(tmp_path / "intro.mp4"))
     page.youtube_auto_check.setChecked(True)
     page.youtube_minutes_input.setValue(20)
-    page.youtube_subtitles_check.setChecked(False)
+    page.youtube_reference_input.setText(str(tmp_path / "no.png"))
+    assert "referencia" in page._validate(page.current_settings())
+    page.youtube_reference_input.setText("")
     page.openai_key_input.setText(" sk-prueba ")
     page.openai_quality_combo.setCurrentIndex(
         page.openai_quality_combo.findData("high")
@@ -264,4 +276,5 @@ def test_configuracion_del_video_de_youtube(app, tmp_path):  # noqa: F811
     assert page._validate(settings) is None
     assert settings.youtube_auto and settings.youtube_target_minutes == 20
     assert not settings.youtube_subtitles
+    assert settings.youtube_thumbnail_reference == ""
     assert settings.youtube_intro_path == str(tmp_path / "intro.mp4")

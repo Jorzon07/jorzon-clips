@@ -374,6 +374,12 @@ tags: 5 a 12 etiquetas de YouTube en minúsculas (incluye el juego si se \
 sabe).
 thumbnail_text: 2 a 4 palabras en MAYÚSCULAS para la miniatura, que \
 den ganas de hacer clic (no repitas el título).
+game: nombre oficial del juego que se juega (tal como se escribe su \
+logo, p. ej. "R.E.P.O." o "Minecraft"), o "" si no se sabe.
+thumbnail_scene: en inglés, 1-2 frases que describan una escena \
+ilustrada y exagerada del momento más fuerte del vídeo para la portada: \
+qué personajes, enemigos u objetos del juego aparecen y qué está \
+pasando (sin texto en la imagen).
 mood: ambiente de la música de fondo para el vídeo: "epico", \
 "gracioso", "tenso", "emotivo" o "chill".
 
@@ -389,6 +395,8 @@ LONG_VIDEO_SCHEMA = {
         "description": {"type": "STRING"},
         "tags": {"type": "ARRAY", "items": {"type": "STRING"}},
         "thumbnail_text": {"type": "STRING"},
+        "game": {"type": "STRING"},
+        "thumbnail_scene": {"type": "STRING"},
         "mood": {"type": "STRING", "enum": MOODS},
         "sections": {
             "type": "ARRAY",
@@ -404,8 +412,8 @@ LONG_VIDEO_SCHEMA = {
             },
         },
     },
-    "required": ["title", "description", "tags", "thumbnail_text", "mood",
-                 "sections"],
+    "required": ["title", "description", "tags", "thumbnail_text", "game",
+                 "thumbnail_scene", "mood", "sections"],
 }
 
 
@@ -481,6 +489,10 @@ def parse_long_video(text, duration, min_section=8.0):
         "thumbnail_text": " ".join(
             str(data.get("thumbnail_text") or "").split()
         ).upper()[:40],
+        "game": " ".join(str(data.get("game") or "").split())[:40],
+        "thumbnail_scene": " ".join(
+            str(data.get("thumbnail_scene") or "").split()
+        )[:600],
         "mood": clean_mood(data.get("mood")),
         "sections": merged,
     }

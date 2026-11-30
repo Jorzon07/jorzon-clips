@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from src.infrastructure.ai.image_generator import OpenAIThumbnailGenerator
 from src.infrastructure.app_logging import get_logger
+from src.infrastructure.media.thumbnail_maker import reference_image
 from src.infrastructure.database.youtube_repository import (
     YT_DONE,
     YT_ERROR,
@@ -97,6 +98,8 @@ class YoutubeMixin:
             "openai_model": settings.openai_image_model,
             "openai_quality": settings.openai_image_quality,
             "ai_thumbnail": settings.youtube_ai_thumbnail,
+            "thumbnail_reference": settings.youtube_thumbnail_reference,
+            "mascot": settings.youtube_mascot,
         })
 
         text = f"Vídeo para YouTube en cola: {recording.name}"
@@ -158,9 +161,9 @@ class YoutubeMixin:
 
         extra = ""
         if result.get("ai_thumbnail"):
-            extra = " Miniatura con IA incluida."
+            extra = " Portada con IA incluida."
         elif result.get("ai_thumbnail_error"):
-            extra = f" (La miniatura con IA falló: {result['ai_thumbnail_error'][:120]})"
+            extra = f" (La portada con IA falló: {result['ai_thumbnail_error'][:120]})"
         text = f"Vídeo para YouTube listo: «{result['title']}».{extra}{deleted}"
         self.set_youtube_status(text)
         self.show_obs_message(text, 12000)
@@ -204,6 +207,8 @@ class YoutubeMixin:
         YoutubeResultDialog(
             result, self, ai_factory=self.make_image_generator,
             context=self.ai_context(),
+            reference=reference_image(self.settings.youtube_thumbnail_reference),
+            mascot=self.settings.youtube_mascot,
         ).exec()
 
     def make_image_generator(self):

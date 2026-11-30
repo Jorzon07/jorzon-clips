@@ -384,20 +384,38 @@ class SettingsPage(QWidget):
         ):
             self.openai_quality_combo.addItem(label, value)
         openai_hint = QLabel(
-            "Con «Generar con IA» (en el resultado del vídeo) se envían a "
-            "OpenAI dos o tres fotogramas reales del directo, con tu cámara, "
-            "y te devuelve una miniatura al estilo ChatGPT. Se paga cada "
-            "imagen en tu cuenta de OpenAI (platform.openai.com); la "
-            "suscripción de ChatGPT no sirve. Con la casilla de arriba se "
-            "genera una sola, automáticamente, al terminar el vídeo."
+            "La portada es una ilustración nueva (no un fotograma del "
+            "directo) que dibuja OpenAI con el estilo y la mascota de tu "
+            "portada de referencia, el logo del juego y una escena del "
+            "mejor momento que describe Gemini. Se paga cada imagen en tu "
+            "cuenta de OpenAI (platform.openai.com); la suscripción de "
+            "ChatGPT no sirve. Sin clave se crean miniaturas de plantilla."
         )
         openai_hint.setObjectName("muted")
         openai_hint.setWordWrap(True)
         self.youtube_ai_thumbnail_check = QCheckBox(
-            "Crear también la miniatura con IA al hacer el vídeo"
+            "Crear la portada con IA al hacer el vídeo"
+        )
+        self.youtube_reference_input = QLineEdit()
+        self.youtube_reference_input.setPlaceholderText(
+            "data/referencia_miniatura.png"
+        )
+        self.youtube_reference_input.setClearButtonEnabled(True)
+        reference_button = QPushButton("Elegir…")
+        reference_button.setObjectName("secondary")
+        reference_button.clicked.connect(self._choose_reference_image)
+        reference_row = QHBoxLayout()
+        reference_row.addWidget(self.youtube_reference_input, 1)
+        reference_row.addWidget(reference_button)
+        self.youtube_mascot_input = QLineEdit()
+        self.youtube_mascot_input.setPlaceholderText(
+            "Gato atigrado con visor VR de galaxia, auriculares y sudadera "
+            "con corona (en inglés funciona mejor)"
         )
         youtube_form.addRow("Clave de OpenAI", self.openai_key_input)
         youtube_form.addRow("", self.youtube_ai_thumbnail_check)
+        youtube_form.addRow("Portada de referencia", reference_row)
+        youtube_form.addRow("Tu mascota", self.youtube_mascot_input)
         youtube_form.addRow("Modelo de imagen", self.openai_model_input)
         youtube_form.addRow("Calidad", self.openai_quality_combo)
         youtube_form.addRow("", openai_hint)
@@ -647,6 +665,8 @@ class SettingsPage(QWidget):
         self.youtube_outro_input.setText(settings.youtube_outro_path)
         self.openai_key_input.setText(settings.openai_api_key)
         self.youtube_ai_thumbnail_check.setChecked(settings.youtube_ai_thumbnail)
+        self.youtube_reference_input.setText(settings.youtube_thumbnail_reference)
+        self.youtube_mascot_input.setText(settings.youtube_mascot)
         self.openai_model_input.setText(settings.openai_image_model)
         self._select_data(self.openai_quality_combo, settings.openai_image_quality)
         self.gemini_key_input.setText(settings.gemini_api_key)
@@ -741,6 +761,8 @@ class SettingsPage(QWidget):
             youtube_outro_path=self.youtube_outro_input.text().strip(),
             openai_api_key=self.openai_key_input.text().strip(),
             youtube_ai_thumbnail=self.youtube_ai_thumbnail_check.isChecked(),
+            youtube_thumbnail_reference=self.youtube_reference_input.text().strip(),
+            youtube_mascot=self.youtube_mascot_input.text().strip(),
             openai_image_model=(
                 self.openai_model_input.text().strip() or "gpt-image-1"
             ),
@@ -795,7 +817,19 @@ class SettingsPage(QWidget):
             if path and not Path(path).is_file():
                 return f"{label} del vídeo de YouTube: no existe el archivo."
 
+        reference = settings.youtube_thumbnail_reference
+        if reference and not Path(reference).is_file():
+            return "Portada de referencia: no existe el archivo."
+
         return None
+
+    def _choose_reference_image(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Portada de referencia", self.youtube_reference_input.text(),
+            "Imagen (*.png *.jpg *.jpeg *.webp)",
+        )
+        if path:
+            self.youtube_reference_input.setText(path)
 
     def _choose_video_file(self, line_edit, title):
         path, _ = QFileDialog.getOpenFileName(

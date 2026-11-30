@@ -7,8 +7,9 @@
 3. Se quitan los silencios largos de cada tramo.
 4. FFmpeg monta el vídeo 1920x1080 con intro, outro, subtítulos y
    música de fondo.
-5. Tres propuestas de miniatura con el texto de Gemini (carpeta
-   «<título> - miniaturas»).
+5. La portada: una ilustración con IA (OpenAI) en el estilo de tu
+   portada de referencia o, sin clave, tres miniaturas de plantilla
+   (carpeta «<título> - miniaturas»).
 6. Junto al vídeo se guarda un .txt con el título, la descripción (con
    los capítulos) y las etiquetas, listo para copiar en YouTube.
 """
@@ -40,10 +41,11 @@ from src.infrastructure.media.long_video_renderer import (
 )
 from src.infrastructure.media.media_probe import probe_duration
 from src.infrastructure.ai.image_generator import OpenAIThumbnailGenerator
-from src.infrastructure.ai.image_generator import build_prompt as build_image_prompt
+from src.infrastructure.ai.image_generator import build_illustration_prompt
 from src.infrastructure.media.thumbnail_maker import (
-    generate_ai_thumbnail,
+    generate_illustration,
     make_thumbnails,
+    reference_image,
 )
 
 
@@ -216,44 +218,49 @@ class LongVideoWorker(QObject):
             intro=intro, outro=outro,
         )
 
-        # 5. Miniaturas (si fallan, el vídeo sigue valiendo).
-        self._say(path, "Creando las miniaturas…")
+        # 5. Portada. Con clave de OpenAI: una ilustración nueva con el
+        # estilo y la mascota de tu portada de referencia. Sin clave (o si
+        # falla): las de plantilla con fotogramas del directo.
         thumbnail_folder = output.with_name(f"{output.stem} - miniaturas")
-        try:
-            thumbnails = make_thumbnails(
-                path, plan["sections"], plan["thumbnail_text"],
-                thumbnail_folder,
-                camera_rect=parse_rect(job.get("camera_rect", "")),
-                transcript=transcript,
-                should_stop=self._stopping.is_set,
-            )
-        except InterruptedError:
-            raise
-        except Exception:
-            log.exception("No se pudieron crear las miniaturas")
-            thumbnails = []
-
-        # Miniatura con IA (OpenAI), si hay clave. Si falla, quedan las
-        # de plantilla.
         ai_thumbnail = ""
         ai_error = ""
-        if job.get("openai_api_key") and job.get("ai_thumbnail") and thumbnails:
-            self._say(path, "Generando la miniatura con IA…")
+        if job.get("openai_api_key") and job.get("ai_thumbnail"):
+            self._say(path, "Creando la portada con IA…")
+            reference = reference_image(job.get("thumbnail_reference", ""))
             try:
                 generator = OpenAIThumbnailGenerator(
                     job["openai_api_key"], job.get("openai_model"),
                     job.get("openai_quality", "medium"),
                 )
-                ai_thumbnail = generate_ai_thumbnail(
+                ai_thumbnail = generate_illustration(
                     thumbnail_folder, generator,
-                    build_image_prompt(
-                        plan["thumbnail_text"], plan["title"], plan["mood"],
-                        job.get("context", ""),
+                    build_illustration_prompt(
+                        plan["game"] or job.get("game", ""),
+                        plan["thumbnail_scene"], plan["mood"],
+                        job.get("context", ""), job.get("mascot", ""),
+                        has_reference=reference is not None,
                     ),
+                    reference,
                 )
             except Exception as error:
-                log.exception("No se pudo generar la miniatura con IA")
+                log.exception("No se pudo crear la portada con IA")
                 ai_error = str(error) or type(error).__name__
+
+        thumbnails = []
+        if not ai_thumbnail:
+            self._say(path, "Creando las miniaturas…")
+            try:
+                thumbnails = make_thumbnails(
+                    path, plan["sections"], plan["thumbnail_text"],
+                    thumbnail_folder,
+                    camera_rect=parse_rect(job.get("camera_rect", "")),
+                    transcript=transcript,
+                    should_stop=self._stopping.is_set,
+                )
+            except InterruptedError:
+                raise
+            except Exception:
+                log.exception("No se pudieron crear las miniaturas")
 
         # 6. Textos para publicar.
         intro_length = (probe_duration(intro) or 0.0) if intro else 0.0
@@ -281,6 +288,8 @@ class LongVideoWorker(QObject):
             "pieces": [[p.start, p.end, p.chapter] for p in pieces],
             "music": track or "",
             "thumbnails": thumbnails,
+            "game": plan["game"],
+            "thumbnail_scene": plan["thumbnail_scene"],
             "ai_thumbnail": ai_thumbnail,
             "ai_thumbnail_error": ai_error,
             "thumbnail_folder": str(thumbnail_folder),

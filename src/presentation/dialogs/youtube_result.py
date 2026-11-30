@@ -18,11 +18,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from src.infrastructure.ai.image_generator import build_prompt
+from src.infrastructure.ai.image_generator import build_illustration_prompt
 from src.infrastructure.app_logging import get_logger
 from src.infrastructure.media.thumbnail_maker import (
     ai_thumbnails,
-    generate_ai_thumbnail,
+    generate_illustration,
     recompose_thumbnails,
 )
 
@@ -43,12 +43,16 @@ class YoutubeResultDialog(QDialog):
     # (ruta de la miniatura nueva, error)
     ai_finished = Signal(str, str)
 
-    def __init__(self, result, parent=None, ai_factory=None, context=""):
+    def __init__(self, result, parent=None, ai_factory=None, context="",
+                 reference=None, mascot=""):
         """ai_factory: función que devuelve el generador de OpenAI (o
-        lanza un error si falta la clave). context: sobre el canal."""
+        lanza un error si falta la clave). context: sobre el canal.
+        reference: portada de referencia (estilo y mascota) o None."""
         super().__init__(parent)
         self._ai_factory = ai_factory
         self._context = context
+        self._reference = reference
+        self._mascot = mascot
         self._ai_thread = None
         self.ai_finished.connect(self._on_ai_finished)
         self._result = dict(result)
@@ -78,32 +82,26 @@ class YoutubeResultDialog(QDialog):
         form.addRow("Descripción", self.description_input)
         form.addRow("", self._copy_button(self.description_input.toPlainText))
         form.addRow("Etiquetas", self._with_copy(self.tags_input, self.tags_input.text))
-        redo_button = QPushButton("Rehacer miniaturas")
-        redo_button.setObjectName("secondary")
-        redo_button.setToolTip("Vuelve a crear las miniaturas con este texto")
-        redo_button.clicked.connect(self.redo_thumbnails)
-        thumbnail_row = QHBoxLayout()
-        thumbnail_row.addWidget(self.thumbnail_input, 1)
-        thumbnail_row.addWidget(redo_button)
-        self.ai_button = QPushButton("✨ Generar con IA")
+        # Portada con IA: ilustración nueva con el estilo de la referencia.
+        self.game_input = QLineEdit(result.get("game", ""))
+        self.game_input.setPlaceholderText("Juego (sale como logo)")
+        self.scene_input = QPlainTextEdit(result.get("thumbnail_scene", ""))
+        self.scene_input.setPlaceholderText(
+            "Escena de la portada (en inglés funciona mejor)"
+        )
+        self.scene_input.setFixedHeight(64)
+        self.ai_button = QPushButton("✨ Generar portada con IA")
         self.ai_button.setObjectName("primary")
         self.ai_button.setToolTip(
-            "OpenAI crea una miniatura al estilo ChatGPT a partir de "
-            "fotogramas reales del directo (se paga por imagen)"
+            "OpenAI dibuja una portada nueva con el estilo y la mascota de "
+            "tu portada de referencia (se paga por imagen)"
         )
         self.ai_button.clicked.connect(self.generate_with_ai)
-        thumbnail_row.addWidget(self.ai_button)
-        form.addRow("Texto miniatura", thumbnail_row)
-
-        self.thumbnail_buttons = []
-        thumbnails = QHBoxLayout()
-        for _ in range(3):
-            button = self._preview_button()
-            thumbnails.addWidget(button)
-            self.thumbnail_buttons.append(button)
-        thumbnails.addStretch()
-        form.addRow("Miniaturas", thumbnails)
-        self._show_thumbnails(result.get("thumbnails") or [])
+        game_row = QHBoxLayout()
+        game_row.addWidget(self.game_input, 1)
+        game_row.addWidget(self.ai_button)
+        form.addRow("Juego", game_row)
+        form.addRow("Escena", self.scene_input)
 
         self.ai_buttons = []
         ai_row = QHBoxLayout()
@@ -115,9 +113,33 @@ class YoutubeResultDialog(QDialog):
         self.ai_status = QLabel("")
         self.ai_status.setObjectName("muted")
         self.ai_status.setWordWrap(True)
-        form.addRow("Con IA", ai_row)
+        form.addRow("Portadas IA", ai_row)
         form.addRow("", self.ai_status)
         self._show_ai_thumbnails()
+
+        # Miniaturas de plantilla (respaldo sin IA).
+        redo_button = QPushButton("Rehacer")
+        redo_button.setObjectName("secondary")
+        redo_button.setToolTip("Vuelve a crear las miniaturas de plantilla con este texto")
+        redo_button.clicked.connect(self.redo_thumbnails)
+        thumbnail_row = QHBoxLayout()
+        thumbnail_row.addWidget(self.thumbnail_input, 1)
+        thumbnail_row.addWidget(redo_button)
+        self.thumbnail_buttons = []
+        thumbnails = QHBoxLayout()
+        for _ in range(3):
+            button = self._preview_button()
+            thumbnails.addWidget(button)
+            self.thumbnail_buttons.append(button)
+        thumbnails.addStretch()
+        self._show_thumbnails(result.get("thumbnails") or [])
+        has_template = any(Path(p).is_file() for p in result.get("thumbnails") or [])
+        if has_template:
+            form.addRow("Texto plantilla", thumbnail_row)
+            form.addRow("Plantilla", thumbnails)
+        else:
+            self.thumbnail_input.hide()
+            redo_button.hide()
 
         open_button = QPushButton("▶ Ver vídeo")
         open_button.setObjectName("primary")
@@ -178,15 +200,15 @@ class YoutubeResultDialog(QDialog):
         self._show_thumbnails(paths[:3], self.ai_buttons)
         if not paths and not self.ai_status.text():
             self.ai_status.setText(
-                "Pulsa «Generar con IA» para una miniatura al estilo ChatGPT. "
-                "Cada pulsación crea una nueva con otro fotograma."
+                "Pulsa «Generar portada con IA» para dibujar una portada "
+                "nueva con tu mascota. Cada pulsación crea otra."
             )
 
     def generate_with_ai(self):
-        folder = self._result.get("thumbnail_folder")
-        if not folder or not Path(folder).is_dir():
-            self.ai_status.setText("Este vídeo no tiene fotogramas para miniaturas.")
-            return
+        folder = self._result.get("thumbnail_folder") or str(
+            self._path.with_name(f"{self._path.stem} - miniaturas")
+        )
+        self._result["thumbnail_folder"] = folder
         if self._ai_factory is None:
             return
         try:
@@ -197,16 +219,18 @@ class YoutubeResultDialog(QDialog):
             )
             return
 
-        prompt = build_prompt(
-            self.thumbnail_input.text(), self.title_input.text(),
-            self._result.get("mood", ""), self._context,
+        prompt = build_illustration_prompt(
+            self.game_input.text(), self.scene_input.toPlainText(),
+            self._result.get("mood", ""), self._context, self._mascot,
+            has_reference=self._reference is not None,
         )
+        reference = self._reference
         self.ai_button.setEnabled(False)
         self.ai_status.setText("Generando con OpenAI… (puede tardar un minuto)")
 
         def work():
             try:
-                path = generate_ai_thumbnail(folder, generator, prompt)
+                path = generate_illustration(folder, generator, prompt, reference)
             except Exception as error:
                 log.exception("Miniatura con IA fallida")
                 self.ai_finished.emit("", str(error) or type(error).__name__)

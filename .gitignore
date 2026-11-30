@@ -27,3 +27,6 @@ build/
 data/*.db
 data/settings.json
 data/logs/
+
+# Portada de referencia para las ilustraciones (imagen tuya)
+data/referencia_miniatura*

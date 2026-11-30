@@ -66,14 +66,14 @@ Al terminar cada directo (al parar la grabación en OBS), la app monta sola un v
 
 1. Whisper transcribe la grabación (si ya se analizó el directo, se reutiliza la transcripción).
 2. Gemini elige los mejores tramos en orden, entre el 75 % y el 100 % de la duración máxima (40 minutos por defecto; la app nunca la supera), y propone capítulos, título, descripción, etiquetas y el texto de la miniatura.
-3. Se quitan los silencios largos de cada tramo y se añaden la intro, el outro, los subtítulos y la música de los Shorts (solo bajo el directo, bajando cuando hablas).
-4. Se crean 3 propuestas de miniatura (1280x720): el mejor fotograma de los mejores momentos, tu cámara en grande y el texto en letras gruesas.
+3. Se quitan los silencios largos de cada tramo y se añaden la intro, el outro y la música (los subtítulos vienen desactivados) de los Shorts (solo bajo el directo, bajando cuando hablas).
+4. La portada: con clave de OpenAI, una ilustración nueva (no un fotograma) con el estilo y la mascota de tu portada de referencia, el logo del juego y una escena del mejor momento que describe Gemini. Sin clave, 3 miniaturas de plantilla con fotogramas del directo.
 
 También puedes crearlo a mano: **Grabaciones → elige el directo → Crear vídeo para YouTube**. Al terminar, **Ver último vídeo de YouTube** muestra el título, la descripción con capítulos y las etiquetas para copiarlos, y las miniaturas; puedes cambiar el texto y pulsar **Rehacer miniaturas**. Todo se guarda en `data/clips/youtube` (el vídeo, un `.txt` con los textos y la carpeta «… - miniaturas»).
 
 En **Configuración → Vídeo para YouTube** puedes desactivar la creación automática, cambiar la duración máxima y elegir intro y outro. Si también está activado «Borrar la grabación completa», no se borra hasta que el vídeo esté hecho.
 
-**Miniaturas con IA (estilo ChatGPT):** en la misma ventana, **✨ Generar con IA** envía a OpenAI un fotograma real del directo y tu cámara recortada, y devuelve una miniatura 1280x720 con el texto. Cada pulsación crea otra con un fotograma distinto (se guardan como `miniatura_ia_N.jpg`). Necesita una clave de API de OpenAI (platform.openai.com, se paga por imagen; la suscripción de ChatGPT no sirve) en **Configuración → Vídeo para YouTube**, donde también eliges modelo y calidad. Si hay clave, al terminar el vídeo se genera además una miniatura con IA automáticamente (se puede desactivar).
+**Portada con IA (estilo ChatGPT):** guarda tu portada de referencia como `data/referencia_miniatura.png` (o elígela en Configuración) y describe tu mascota. Al terminar el vídeo, la app envía a OpenAI esa imagen y la escena, y guarda la ilustración como `miniatura_ia_N.jpg`. En la ventana del resultado puedes cambiar el juego o la escena y pulsar **✨ Generar portada con IA** para otra. Necesita una clave de API de OpenAI (platform.openai.com, se paga por imagen; la suscripción de ChatGPT no sirve).
 
 Las miniaturas usan la posición de la cámara de los Shorts. Si no la tienes configurada, y quieres que la app busque tu cara en el fotograma, descarga el modelo `face_detection_yunet_2023mar.onnx` de [opencv_zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) y ponlo en la carpeta `models/` (opcional).
 

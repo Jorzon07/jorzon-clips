@@ -22,6 +22,7 @@ from src.infrastructure.app_logging import get_logger
 log = get_logger("ai_images")
 
 API_URL = "https://api.openai.com/v1/images/edits"
+GENERATIONS_URL = "https://api.openai.com/v1/images/generations"
 DEFAULT_MODEL = "gpt-image-1"
 # Lo más parecido a 16:9 que acepta la API; luego se recorta a 1280x720.
 SIZE = "1536x1024"
@@ -52,6 +53,44 @@ Mood: {mood}
 Channel: {context}
 """
 
+ILLUSTRATION_PROMPT = """Create a YouTube gaming thumbnail ILLUSTRATION, \
+16:9 landscape. It must be a brand-new digital illustration, not a \
+screenshot or a photo.
+
+{reference_rule}
+
+Composition:
+- The channel mascot big in the foreground on the left: {mascot}. \
+Exaggerated, expressive face that fits the scene ({mood}).
+- The game title logo "{game}" big at the top left, as a stylized 3D \
+metallic/grunge logo with glow, perfectly spelled.
+- Scene in the middle and background, inspired by the game: {scene}
+- Characters from the game with funny, exaggerated reactions; dramatic \
+lighting, neon rim lights, glow, deep shadows, vivid saturated \
+purple/blue/orange/red palette, high contrast, lots of depth.
+- Keep the logo and faces away from the top and bottom edges (the \
+image will be cropped a little to 16:9).
+- No other text, no watermarks, no borders, no stream UI.
+
+Channel: {context}
+"""
+
+REFERENCE_RULE = """The attached image is the cover of this channel's \
+first video: copy its ART STYLE exactly (vibrant cartoon illustration, \
+neon glow, thick clean outlines, cinematic lighting) and draw the \
+mascot exactly as it appears there (same character design and \
+clothes). Do NOT copy its game, logo, monsters or other characters: \
+the new thumbnail is about the game and scene described below."""
+
+NO_REFERENCE_RULE = """Style: vibrant cartoon illustration like a top \
+gaming YouTube thumbnail, neon glow, thick clean outlines, cinematic \
+lighting."""
+
+DEFAULT_MASCOT = (
+    "a cute tabby cat with a futuristic VR visor showing a galaxy, "
+    "headphones, and a dark hoodie with a white crown logo"
+)
+
 MOOD_WORDS = {
     "epico": "epic, triumphant",
     "gracioso": "funny, chaotic",
@@ -63,6 +102,19 @@ MOOD_WORDS = {
 
 class ImageGeneratorError(Exception):
     pass
+
+
+def build_illustration_prompt(game, scene, mood="", context="", mascot="",
+                              has_reference=True):
+    return ILLUSTRATION_PROMPT.format(
+        reference_rule=REFERENCE_RULE if has_reference else NO_REFERENCE_RULE,
+        mascot=(mascot or "").strip() or DEFAULT_MASCOT,
+        mood=MOOD_WORDS.get(mood, mood or "excited"),
+        game=" ".join(str(game or "").split()) or "the game",
+        scene=(scene or "").strip()
+        or "the most exciting moment of the stream, with enemies and chaos",
+        context=context.strip() or "Spanish-speaking gaming streamer",
+    )
 
 
 def build_prompt(text, title="", mood="", context=""):
@@ -113,7 +165,8 @@ def fit_16_9(data, width=1280, height=720):
         Image.LANCZOS,
     )
     left = (image.width - width) // 2
-    top = (image.height - height) // 2
+    # Se recorta más por abajo: arriba suele ir el logo del juego.
+    top = (image.height - height) // 3
     return image.crop((left, top, left + width, top + height))
 
 
@@ -157,6 +210,11 @@ class OpenAIThumbnailGenerator:
             # Mantener fieles las caras de las fotos.
             "input_fidelity": "high",
         }
+        if not files:
+            # Sin imágenes de referencia: crear de cero.
+            fields.pop("input_fidelity")
+            response = self._post_json(fields)
+            return self._save(response, output)
         try:
             response = self._post(fields, files)
         except ImageGeneratorError as error:
@@ -166,6 +224,9 @@ class OpenAIThumbnailGenerator:
             fields.pop("input_fidelity")
             response = self._post(fields, files)
 
+        return self._save(response, output)
+
+    def _save(self, response, output):
         try:
             data = base64.b64decode(response["data"][0]["b64_json"])
         except (KeyError, IndexError, TypeError, ValueError) as error:
@@ -179,10 +240,17 @@ class OpenAIThumbnailGenerator:
                  self.quality, output.name, usage.get("total_tokens", "?"))
         return output
 
+    def _post_json(self, fields):
+        return self._send(GENERATIONS_URL, json.dumps(fields).encode("utf-8"),
+                          "application/json")
+
     def _post(self, fields, files):
         body, content_type = encode_multipart(fields, files)
+        return self._send(API_URL, body, content_type)
+
+    def _send(self, url, body, content_type):
         request = urllib.request.Request(
-            API_URL, data=body, method="POST",
+            url, data=body, method="POST",
             headers={
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": content_type,

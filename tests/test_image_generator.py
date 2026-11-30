@@ -118,32 +118,56 @@ def test_friendly_errors(monkeypatch):
         OpenAIThumbnailGenerator("  ")
 
 
-def test_generate_ai_thumbnail_alternates_frames(tmp_path):
+def test_illustration_prompt():
+    from src.infrastructure.ai.image_generator import build_illustration_prompt
+
+    prompt = build_illustration_prompt(
+        "R.E.P.O.", "A monster chases robots", "tenso", "Canal de terror"
+    )
+    assert '"R.E.P.O."' in prompt and "A monster chases robots" in prompt
+    assert "tense" in prompt and "tabby cat" in prompt
+    assert "ART STYLE" in prompt
+    plain = build_illustration_prompt("", "", has_reference=False, mascot="a fox")
+    assert "a fox" in plain and "the game" in plain and "attached" not in plain
+
+
+def test_generate_without_images_uses_generations(tmp_path, monkeypatch):
+    sent = []
+
+    def fake_urlopen(request, timeout=None):
+        sent.append(request)
+        return FakeReply({"data": [{"b64_json": base64.b64encode(
+            _png((1536, 1024))).decode()}]})
+
+    monkeypatch.setattr(image_generator.urllib.request, "urlopen", fake_urlopen)
+    OpenAIThumbnailGenerator("sk").generate([], "dibuja", tmp_path / "a.jpg")
+    assert sent[0].full_url == image_generator.GENERATIONS_URL
+    body = json.loads(sent[0].data)
+    assert body["prompt"] == "dibuja" and "input_fidelity" not in body
+
+
+def test_generate_illustration_numbers_files(tmp_path):
     from src.infrastructure.media.thumbnail_maker import (
-        META_FILE,
         ai_thumbnails,
-        generate_ai_thumbnail,
+        generate_illustration,
+        reference_image,
     )
 
-    for number, colour in ((1, "red"), (2, "blue")):
-        Image.new("RGB", (1920, 1080), colour).save(tmp_path / f"fondo_{number}.png")
-    (tmp_path / META_FILE).write_text(json.dumps({
-        "camera_rect": [0.7, 0.0, 0.3, 0.3],
-        "frames": [{"file": "fondo_1.png", "time": 1, "score": 1, "face": None},
-                   {"file": "fondo_2.png", "time": 50, "score": 1, "face": None}],
-    }))
+    reference = tmp_path / "ref.png"
+    Image.new("RGB", (1672, 941), "purple").save(reference)
     received = []
 
     class FakeGenerator:
         def generate(self, images, prompt, output):
-            received.append([image.size for image in images] + [images[0].getpixel((0, 0))])
+            received.append([image.size for image in images])
             Image.new("RGB", (1280, 720)).save(output)
             return output
 
-    first = generate_ai_thumbnail(tmp_path, FakeGenerator(), "p")
-    second = generate_ai_thumbnail(tmp_path, FakeGenerator(), "p")
+    folder = tmp_path / "miniaturas"
+    first = generate_illustration(folder, FakeGenerator(), "p", reference)
+    second = generate_illustration(folder, FakeGenerator(), "p", None)
     assert first.endswith("miniatura_ia_1.jpg") and second.endswith("miniatura_ia_2.jpg")
-    # Fotograma + cámara recortada, y cada vez otro fotograma.
-    assert received[0][:2] == [(1920, 1080), (576, 324)]
-    assert received[0][2] != received[1][2]
-    assert len(ai_thumbnails(tmp_path)) == 2
+    assert received == [[(1672, 941)], []]
+    assert len(ai_thumbnails(folder)) == 2
+    assert reference_image(str(reference)) == reference
+    assert reference_image(str(tmp_path / "no.png")) is None
