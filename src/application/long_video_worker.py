@@ -54,13 +54,19 @@ from src.infrastructure.media.thumbnail_maker import (
 log = get_logger("youtube")
 
 
-def publish_file_text(title, description, tags):
+def publish_file_text(title, description, tags, summary="",
+                      thumbnail_prompt=""):
     """Contenido del .txt que acompaña al vídeo."""
-    return (
+    text = (
         f"TÍTULO\n{title}\n\n"
         f"DESCRIPCIÓN\n{description}\n\n"
         f"ETIQUETAS\n{', '.join(tags)}\n"
     )
+    if summary:
+        text += f"\nRESUMEN DEL DIRECTO (para crear la miniatura)\n{summary}\n"
+    if thumbnail_prompt:
+        text += f"\nPROMPT PARA LA MINIATURA\n{thumbnail_prompt}\n"
+    return text
 
 
 class LongVideoWorker(QObject):
@@ -228,7 +234,8 @@ class LongVideoWorker(QObject):
         ai_thumbnail = ""
         ai_error = ""
         ai_service = ""
-        if job.get("ai_thumbnail"):
+        make_thumbnails_too = job.get("make_thumbnails", False)
+        if make_thumbnails_too and job.get("ai_thumbnail"):
             self._say(path, "Creando la portada con IA…")
             reference = reference_image(job.get("thumbnail_reference", ""))
             try:
@@ -254,7 +261,7 @@ class LongVideoWorker(QObject):
                 ai_error = str(error) or type(error).__name__
 
         thumbnails = []
-        if not ai_thumbnail:
+        if make_thumbnails_too and not ai_thumbnail:
             self._say(path, "Creando las miniaturas…")
             try:
                 thumbnails = make_thumbnails(
@@ -277,7 +284,10 @@ class LongVideoWorker(QObject):
         )
         text_file = output.with_suffix(".txt")
         text_file.write_text(
-            publish_file_text(plan["title"], description, plan["tags"]),
+            publish_file_text(
+                plan["title"], description, plan["tags"],
+                plan["summary"], plan["thumbnail_prompt"],
+            ),
             encoding="utf-8",
         )
 
@@ -296,6 +306,8 @@ class LongVideoWorker(QObject):
             "music": track or "",
             "thumbnails": thumbnails,
             "game": plan["game"],
+            "summary": plan["summary"],
+            "thumbnail_prompt": plan["thumbnail_prompt"],
             "thumbnail_scene": plan["thumbnail_scene"],
             "ai_thumbnail": ai_thumbnail,
             "ai_thumbnail_error": ai_error,

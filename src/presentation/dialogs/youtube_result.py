@@ -58,7 +58,7 @@ class YoutubeResultDialog(QDialog):
         self._result = dict(result)
         self._path = Path(result.get("file", ""))
         self.setWindowTitle("Vídeo para YouTube")
-        self.resize(860, 760)
+        self.resize(880, 900)
 
         layout = QVBoxLayout(self)
 
@@ -82,6 +82,21 @@ class YoutubeResultDialog(QDialog):
         form.addRow("Descripción", self.description_input)
         form.addRow("", self._copy_button(self.description_input.toPlainText))
         form.addRow("Etiquetas", self._with_copy(self.tags_input, self.tags_input.text))
+
+        # Para hacer la miniatura con otra IA.
+        self.summary_input = QPlainTextEdit(result.get("summary", ""))
+        self.summary_input.setPlaceholderText(
+            "Los vídeos nuevos traen aquí un resumen detallado del directo"
+        )
+        self.summary_input.setFixedHeight(130)
+        self.prompt_input = QPlainTextEdit(result.get("thumbnail_prompt", ""))
+        self.prompt_input.setFixedHeight(90)
+        form.addRow("Resumen", self.summary_input)
+        form.addRow("", self._copy_button(self.summary_input.toPlainText))
+        form.addRow("Prompt miniatura", self.prompt_input)
+        copy_all = self._copy_button(self._summary_and_prompt)
+        copy_all.setText("Copiar prompt + resumen")
+        form.addRow("", copy_all)
         # Portada con IA: ilustración nueva con el estilo de la referencia.
         self.game_input = QLineEdit(result.get("game", ""))
         self.game_input.setPlaceholderText("Juego (sale como logo)")
@@ -273,6 +288,14 @@ class YoutubeResultDialog(QDialog):
                 )
             except (OSError, ValueError):
                 pass
+
+    def _summary_and_prompt(self):
+        """El prompt con el resumen debajo, para pegarlo todo junto."""
+        prompt = self.prompt_input.toPlainText().strip()
+        summary = self.summary_input.toPlainText().strip()
+        if summary:
+            return f"{prompt}\n\nContexto del directo:\n{summary}".strip()
+        return prompt
 
     def _copy_button(self, getter):
         button = QPushButton("Copiar")

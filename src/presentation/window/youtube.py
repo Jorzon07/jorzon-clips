@@ -98,6 +98,7 @@ class YoutubeMixin:
             "openai_model": settings.openai_image_model,
             "openai_quality": settings.openai_image_quality,
             "ai_thumbnail": settings.youtube_ai_thumbnail,
+            "make_thumbnails": settings.youtube_make_thumbnails,
             "image_provider": settings.thumbnail_provider,
             "gemini_image_model": settings.gemini_image_model,
             "thumbnail_reference": settings.youtube_thumbnail_reference,

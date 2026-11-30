@@ -75,7 +75,10 @@ class AppSettings:
     openai_image_quality: str = "medium"      # low, medium o high
     # Crear la portada con IA al hacer el vídeo (si hay clave): una
     # ilustración con el estilo y la mascota de la imagen de referencia.
-    youtube_ai_thumbnail: bool = True
+    youtube_ai_thumbnail: bool = False
+    # Miniaturas: si está apagado no se crea ninguna (las haces tú con el
+    # resumen y el prompt que escribe Gemini).
+    youtube_make_thumbnails: bool = False
     # auto: OpenAI (si hay clave) → Gemini → Pollinations (gratis).
     thumbnail_provider: str = "auto"
     gemini_image_model: str = "gemini-2.5-flash-image"

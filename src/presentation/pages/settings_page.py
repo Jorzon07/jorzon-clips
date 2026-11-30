@@ -324,13 +324,14 @@ class SettingsPage(QWidget):
             "Con la transcripción del directo, Gemini elige los mejores "
             "tramos en orden y la app monta un vídeo horizontal (1920x1080) "
             "sin tiempos muertos, con capítulos, título, descripción y "
-            "etiquetas listos para copiar. También puedes crearlo a mano "
+            "etiquetas listos para copiar, y un resumen del directo con un "
+            "prompt para hacer la miniatura con otra IA. También puedes crearlo a mano "
             "desde Grabaciones. La grabación no se borra hasta que el "
             "vídeo esté hecho."
         )
 
         self.youtube_auto_check = QCheckBox(
-            "Crear el vídeo para YouTube (con título y miniatura) al "
+            "Crear el vídeo para YouTube (con título y resumen) al "
             "terminar el directo"
         )
         self.youtube_minutes_input = QSpinBox()
@@ -394,8 +395,12 @@ class SettingsPage(QWidget):
         )
         openai_hint.setObjectName("muted")
         openai_hint.setWordWrap(True)
+        self.youtube_make_thumbnails_check = QCheckBox(
+            "Crear también miniaturas al hacer el vídeo (si no, solo el "
+            "resumen y el prompt para hacerla tú)"
+        )
         self.youtube_ai_thumbnail_check = QCheckBox(
-            "Crear la portada con IA al hacer el vídeo"
+            "Con IA (si no, de plantilla con fotogramas)"
         )
         self.youtube_reference_input = QLineEdit()
         self.youtube_reference_input.setPlaceholderText(
@@ -422,8 +427,9 @@ class SettingsPage(QWidget):
         ):
             self.thumbnail_provider_combo.addItem(label, value)
         youtube_form.addRow("Portada con", self.thumbnail_provider_combo)
-        youtube_form.addRow("Clave de OpenAI", self.openai_key_input)
+        youtube_form.addRow("", self.youtube_make_thumbnails_check)
         youtube_form.addRow("", self.youtube_ai_thumbnail_check)
+        youtube_form.addRow("Clave de OpenAI", self.openai_key_input)
         youtube_form.addRow("Portada de referencia", reference_row)
         youtube_form.addRow("Tu mascota", self.youtube_mascot_input)
         youtube_form.addRow("Modelo de imagen", self.openai_model_input)
@@ -675,6 +681,7 @@ class SettingsPage(QWidget):
         self.youtube_outro_input.setText(settings.youtube_outro_path)
         self.openai_key_input.setText(settings.openai_api_key)
         self.youtube_ai_thumbnail_check.setChecked(settings.youtube_ai_thumbnail)
+        self.youtube_make_thumbnails_check.setChecked(settings.youtube_make_thumbnails)
         self._select_data(self.thumbnail_provider_combo, settings.thumbnail_provider)
         self.youtube_reference_input.setText(settings.youtube_thumbnail_reference)
         self.youtube_mascot_input.setText(settings.youtube_mascot)
@@ -772,6 +779,7 @@ class SettingsPage(QWidget):
             youtube_outro_path=self.youtube_outro_input.text().strip(),
             openai_api_key=self.openai_key_input.text().strip(),
             youtube_ai_thumbnail=self.youtube_ai_thumbnail_check.isChecked(),
+            youtube_make_thumbnails=self.youtube_make_thumbnails_check.isChecked(),
             thumbnail_provider=self.thumbnail_provider_combo.currentData(),
             youtube_thumbnail_reference=self.youtube_reference_input.text().strip(),
             youtube_mascot=self.youtube_mascot_input.text().strip(),

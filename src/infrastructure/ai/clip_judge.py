@@ -376,6 +376,18 @@ thumbnail_text: 2 a 4 palabras en MAYÚSCULAS para la miniatura, que \
 den ganas de hacer clic (no repitas el título).
 game: nombre oficial del juego que se juega (tal como se escribe su \
 logo, p. ej. "R.E.P.O." o "Minecraft"), o "" si no se sabe.
+summary: resumen DETALLADO en español (200-350 palabras) de lo que pasó \
+en el directo, para que otra IA pueda diseñar la miniatura sin verlo: \
+juego y modo, con quién jugaba, la historia en orden, los momentos más \
+fuertes (sustos, fallos, risas, jugadas) con detalles visuales \
+(enemigos, lugares, objetos, colores), frases memorables entre comillas \
+y el ambiente general.
+thumbnail_prompt: prompt en español, listo para pegar en una IA de \
+imágenes, para crear la miniatura de YouTube 16:9 de este vídeo: \
+escena concreta del momento más llamativo, personajes y enemigos del \
+juego con expresiones exageradas, el logo del juego grande, colores \
+vivos y neón; indica que use la imagen de referencia adjunta para el \
+estilo y para la mascota del canal. Sin explicaciones, solo el prompt.
 thumbnail_scene: en inglés, 1-2 frases que describan una escena \
 ilustrada y exagerada del momento más fuerte del vídeo para la portada: \
 qué personajes, enemigos u objetos del juego aparecen y qué está \
@@ -397,6 +409,8 @@ LONG_VIDEO_SCHEMA = {
         "thumbnail_text": {"type": "STRING"},
         "game": {"type": "STRING"},
         "thumbnail_scene": {"type": "STRING"},
+        "summary": {"type": "STRING"},
+        "thumbnail_prompt": {"type": "STRING"},
         "mood": {"type": "STRING", "enum": MOODS},
         "sections": {
             "type": "ARRAY",
@@ -413,7 +427,8 @@ LONG_VIDEO_SCHEMA = {
         },
     },
     "required": ["title", "description", "tags", "thumbnail_text", "game",
-                 "thumbnail_scene", "mood", "sections"],
+                 "thumbnail_scene", "summary", "thumbnail_prompt", "mood",
+                 "sections"],
 }
 
 
@@ -498,6 +513,8 @@ def parse_long_video(text, duration, min_section=8.0):
         "thumbnail_scene": " ".join(
             str(data.get("thumbnail_scene") or "").split()
         )[:600],
+        "summary": str(data.get("summary") or "").strip(),
+        "thumbnail_prompt": str(data.get("thumbnail_prompt") or "").strip(),
         "mood": clean_mood(data.get("mood")),
         "sections": merged,
     }

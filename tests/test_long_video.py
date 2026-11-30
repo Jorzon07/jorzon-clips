@@ -57,6 +57,8 @@ def test_parse_long_video_sorts_merges_and_cleans():
         "thumbnail_text": "no puede ser",
         "game": " R.E.P.O. ",
         "thumbnail_scene": "A monster   chases robots",
+        "summary": "  Pasó de todo. ",
+        "thumbnail_prompt": "Miniatura con un monstruo",
         "mood": "Gracioso",
         "sections": [
             {"start": 300, "end": 400, "score": 70, "chapter": "La cueva"},
@@ -72,6 +74,8 @@ def test_parse_long_video_sorts_merges_and_cleans():
     assert plan["tags"] == ["minecraft", "humor"]
     assert plan["thumbnail_text"] == "NO PUEDE SER"
     assert plan["mood"] == "gracioso"
+    assert plan["summary"] == "Pasó de todo."
+    assert plan["thumbnail_prompt"] == "Miniatura con un monstruo"
     assert plan["game"] == "R.E.P.O." and plan["thumbnail_scene"] == "A monster chases robots"
     spans = [(s["start"], s["end"], s["chapter"]) for s in plan["sections"]]
     # 100-200 y 190-250 se unen; el primero siempre lleva capítulo; el

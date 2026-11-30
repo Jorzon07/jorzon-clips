@@ -62,7 +62,7 @@ Los ajustes se guardan en `data/settings.json`. La clave de Gemini y la contrase
 
 ## Vídeo para YouTube y miniaturas
 
-Al terminar cada directo (al parar la grabación en OBS), la app monta sola un vídeo horizontal (1920x1080) de como máximo 40 minutos con lo más destacado, con su título, descripción y miniaturas:
+Al terminar cada directo (al parar la grabación en OBS), la app monta sola un vídeo horizontal (1920x1080) de como máximo 40 minutos con lo más destacado, con su título, descripción, capítulos y un resumen detallado del directo con un prompt para crear la miniatura con la IA que prefieras:
 
 1. Whisper transcribe la grabación (si ya se analizó el directo, se reutiliza la transcripción).
 2. Gemini elige los mejores tramos en orden, entre el 75 % y el 100 % de la duración máxima (40 minutos por defecto; si se queda corto le pide más tramos y nunca la supera), y propone capítulos, título, descripción, etiquetas y el texto de la miniatura.
@@ -73,7 +73,9 @@ También puedes crearlo a mano: **Grabaciones → elige el directo → Crear ví
 
 En **Configuración → Vídeo para YouTube** puedes desactivar la creación automática, cambiar la duración máxima y elegir intro y outro. Si también está activado «Borrar la grabación completa», no se borra hasta que el vídeo esté hecho.
 
-**Portada con IA:** guarda tu portada de referencia como `data/referencia_miniatura.png` (o elígela en Configuración) y describe tu mascota. Al terminar el vídeo, la app dibuja una ilustración nueva y la guarda como `miniatura_ia_N.jpg`. En **Configuración → Vídeo para YouTube → Portada con** eliges el servicio: «Automático» prueba OpenAI (si pusiste clave, de pago), luego Gemini con tu clave (ve tu portada de referencia; depende de tu cuota gratuita) y por último Pollinations (gratis y sin cuenta, pero solo recibe texto). En la ventana del resultado puedes cambiar el juego o la escena y pulsar **✨ Generar portada con IA** para otra.
+**Resumen y prompt para la miniatura:** el `.txt` del vídeo y la ventana **Ver último vídeo de YouTube** traen un resumen detallado de lo que pasó y un prompt listo para pegar en otra IA de imágenes (botón **Copiar prompt + resumen**). Las miniaturas automáticas vienen desactivadas; actívalas en Configuración si las quieres.
+
+**Portada con IA (opcional):** guarda tu portada de referencia como `data/referencia_miniatura.png` (o elígela en Configuración) y describe tu mascota. Al terminar el vídeo, la app dibuja una ilustración nueva y la guarda como `miniatura_ia_N.jpg`. En **Configuración → Vídeo para YouTube → Portada con** eliges el servicio: «Automático» prueba OpenAI (si pusiste clave, de pago), luego Gemini con tu clave (ve tu portada de referencia; depende de tu cuota gratuita) y por último Pollinations (gratis y sin cuenta, pero solo recibe texto). En la ventana del resultado puedes cambiar el juego o la escena y pulsar **✨ Generar portada con IA** para otra.
 
 Las miniaturas usan la posición de la cámara de los Shorts. Si no la tienes configurada, y quieres que la app busque tu cara en el fotograma, descarga el modelo `face_detection_yunet_2023mar.onnx` de [opencv_zoo](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) y ponlo en la carpeta `models/` (opcional).
 

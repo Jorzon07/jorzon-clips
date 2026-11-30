@@ -54,6 +54,8 @@ PLAN = {
     "thumbnail_text": "NO PUEDE SER",
     "game": "R.E.P.O.",
     "thumbnail_scene": "A huge monster chases three tiny robots",
+    "summary": "Jorge y sus amigos entran a la mansión y un monstruo los persigue.",
+    "thumbnail_prompt": "Miniatura de YouTube 16:9: un monstruo gigante persigue a tres robots.",
     "mood": "gracioso",
     "sections": [
         {"start": 1.0, "end": 25.0, "score": 80, "chapter": "Empieza"},
@@ -98,6 +100,8 @@ def test_crear_video_de_youtube_desde_grabaciones(app, tmp_path, monkeypatch):  
         "short_music_path": str(song),
         "youtube_target_minutes": 5,
         "openai_api_key": "sk-falsa",
+        "youtube_make_thumbnails": True,
+        "youtube_ai_thumbnail": True,
     }))
 
     import src.application.long_video_worker as worker_module
@@ -190,6 +194,8 @@ def test_crear_video_de_youtube_desde_grabaciones(app, tmp_path, monkeypatch):  
         ]
         text = open(video[:-4] + ".txt", encoding="utf-8").read()
         assert "0:00 Empieza" in text and "#gaming #humor" in text
+        assert "RESUMEN DEL DIRECTO" in text and "un monstruo los persigue" in text
+        assert "PROMPT PARA LA MINIATURA" in text and "tres robots" in text
 
         # La grabación no se borra al crearlo a mano.
         assert stream.is_file()
@@ -213,6 +219,9 @@ def test_crear_video_de_youtube_desde_grabaciones(app, tmp_path, monkeypatch):  
         assert "0:00 Empieza" in dialog.description_input.toPlainText()
         assert not dialog.ai_buttons[0].isHidden()
         assert all(b.isHidden() for b in dialog.thumbnail_buttons)
+        assert "mansión" in dialog.summary_input.toPlainText()
+        both = dialog._summary_and_prompt()
+        assert both.startswith("Miniatura de YouTube") and "Contexto del directo:" in both
         dialog.close()
 
         # Sin clave avisa; con un generador falso dibuja otra portada.
@@ -261,7 +270,9 @@ def test_configuracion_del_video_de_youtube(app, tmp_path):  # noqa: F811
     # Por defecto: automático al terminar el directo, máximo 40 minutos.
     assert page.youtube_auto_check.isChecked()
     assert page.youtube_minutes_input.value() == 40
-    assert page.youtube_ai_thumbnail_check.isChecked()
+    # Las miniaturas las hace Jorge: solo resumen y prompt.
+    assert not page.youtube_make_thumbnails_check.isChecked()
+    assert not page.youtube_ai_thumbnail_check.isChecked()
     # Sin subtítulos en el vídeo largo.
     assert not page.youtube_subtitles_check.isChecked()
 
