@@ -147,7 +147,7 @@ def analyze_clip(
 
     # Un pico de volumen solo no basta: hace falta una reacción real
     # (risas, exclamaciones, frases típicas). El micro pesa más que el
-    # audio del escritorio, que incluye Discord y música.
+    # resto de fuentes (Discord, juego).
     audio_weight = 0.45 if is_mic else 0.35
     score = audio_weight * audio_score + (1 - audio_weight) * speech_score
 

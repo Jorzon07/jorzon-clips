@@ -139,7 +139,7 @@ def render_short(
         )
 
         music_args = []
-        audio_map = ["-map", "0:a?"]
+        audio_map = ["-map", "0:a:0?"]
         if music is not None:
             music_args = music_input_args(music)
             graph += ";" + music_audio_filter(

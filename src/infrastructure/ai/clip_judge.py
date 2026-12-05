@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 
 from src.infrastructure.app_logging import get_logger
+from src.domain.services.highlight_detector import describe_input
 
 
 log = get_logger("ai_judge")
@@ -304,8 +305,7 @@ def build_prompt(transcript, duration, trigger_start, trigger_end,
         trigger_start=float(trigger_start),
         trigger_end=float(trigger_end),
         input_name=input_name or "audio",
-        source="micrófono del streamer" if is_mic else
-               "audio del escritorio: juego, música o amigos en Discord",
+        source=describe_input(input_name, is_mic),
         context=context.strip() or "sin información",
         lines=lines,
     )

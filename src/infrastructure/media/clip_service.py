@@ -233,7 +233,7 @@ class ClipService:
                 "-map", "[aout]",
             ]
         else:
-            audio_args = ["-map", "0:a?"]
+            audio_args = ["-map", "0:a:0?"]
 
         # El archivo temporal evita registrar vídeos incompletos.
         temporary = destination.with_name(

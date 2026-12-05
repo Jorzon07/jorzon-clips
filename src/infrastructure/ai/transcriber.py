@@ -32,6 +32,9 @@ def load_audio(media_path, start=None, duration=None):
         *(["-ss", f"{float(start):.3f}"] if start else []),
         "-i", str(media_path),
         *(["-t", f"{float(duration):.3f}"] if duration else []),
+        # Solo la pista 1 de OBS (la mezcla). Si grabas varias pistas,
+        # FFmpeg podría elegir otra (p. ej. solo Discord o solo juego).
+        "-map", "0:a:0",
         "-vn",
         "-ac", "1",
         "-ar", str(SAMPLE_RATE),

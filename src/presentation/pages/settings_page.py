@@ -208,7 +208,7 @@ class SettingsPage(QWidget):
 
         self.ignored_inputs_input = QLineEdit()
         self.ignored_inputs_input.setPlaceholderText(
-            "Ej.: Alertas, Música de fondo"
+            "Ej.: Música de fondo (Multichat y Alertas ya se ignoran solas)"
         )
 
         auto_form.addRow("", self.auto_clip_check)

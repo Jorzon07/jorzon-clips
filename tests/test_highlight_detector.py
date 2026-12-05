@@ -1,6 +1,8 @@
 from src.domain.services.highlight_detector import (
     AudioHighlightDetector,
     DetectorConfig,
+    describe_input,
+    input_role,
     multiplier_to_db,
 )
 
@@ -159,8 +161,8 @@ def test_risas_de_discord_necesitan_mas_margen():
         found, _ = run(detector, [(30, base), (2, laugh), (5, base)])
         return found
 
-    # La misma subida cuenta en el audio del juego, pero no en Discord.
-    assert len(scenario("Audio del juego")) == 1
+    # La misma subida cuenta en el audio del escritorio, pero no en Discord.
+    assert len(scenario("Audio del escritorio")) == 1
     assert scenario("Discord") == []
 
     # Una carcajada de verdad en Discord sí cuenta.
@@ -168,3 +170,55 @@ def test_risas_de_discord_necesitan_mas_margen():
     base = {"Mic/Aux": -40.0, "Discord": -30.0}
     found, _ = run(detector, [(30, base), (2, {"Mic/Aux": -40.0, "Discord": -14.0}), (5, base)])
     assert len(found) == 1 and found[0].input_name == "Discord"
+
+
+def test_roles_de_las_fuentes_de_obs():
+    assert input_role("Mic/Aux") == "mic"
+    assert input_role("Discord") == "friend"
+    assert input_role("Audio Juegos") == "game"
+    assert input_role("Captura de juego") == "game"
+    assert input_role("Multichat (voz)") == "ignored"
+    assert input_role("Alertas") == "ignored"
+    assert input_role("Audio del escritorio") == "other"
+
+
+def test_multichat_y_alertas_no_disparan():
+    detector = AudioHighlightDetector()
+    base = {"Mic/Aux": -40.0, "Multichat (voz)": -40.0, "Alertas": -40.0}
+    loud = {"Mic/Aux": -40.0, "Multichat (voz)": -10.0, "Alertas": -5.0}
+    found, _ = run(detector, [(30, base), (3, loud), (5, base)])
+    assert found == []
+    assert set(detector.snapshot()) == {"Mic/Aux"}
+
+
+def _game(detector, mic_during):
+    base = {"Mic/Aux": -40.0, "Audio Juegos": -35.0}
+    boom = {"Mic/Aux": mic_during, "Audio Juegos": -21.0}   # +14 dB
+    found, _ = run(detector, [(30, base), (2, boom), (5, base)])
+    return found
+
+
+def test_pico_del_juego_sin_reaccion_no_cuenta():
+    assert _game(AudioHighlightDetector(), mic_during=-40.0) == []
+
+
+def test_pico_del_juego_con_reaccion_del_micro_cuenta():
+    # El micro sube 6 dB: no basta para un clip propio (pide 8),
+    # pero confirma que reaccionaste al juego.
+    found = _game(AudioHighlightDetector(), mic_during=-34.0)
+    assert len(found) == 1
+    assert found[0].input_name == "Audio Juegos"
+    assert found[0].role == "game" and not found[0].is_mic
+
+
+def test_pico_enorme_del_juego_cuenta_solo():
+    detector = AudioHighlightDetector()
+    base = {"Mic/Aux": -40.0, "Audio Juegos": -35.0}
+    found, _ = run(detector, [(30, base), (2, {"Mic/Aux": -40.0, "Audio Juegos": -12.0}), (5, base)])
+    assert len(found) == 1
+
+
+def test_descripcion_para_gemini():
+    assert describe_input("Mic/Aux", True) == "micrófono del streamer"
+    assert "Discord" in describe_input("Discord")
+    assert "juego" in describe_input("Audio Juegos")
