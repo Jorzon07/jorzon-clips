@@ -1,11 +1,13 @@
 
 import threading
 from dataclasses import replace
+from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -19,6 +21,10 @@ from PySide6.QtWidgets import (
 )
 
 from src.domain.services.vertical_layout import format_rect, parse_rect
+from src.infrastructure.media.background_music import (
+    AUDIO_FILE_FILTER,
+    pick_track,
+)
 from src.presentation.hotkeys.global_hotkeys import parse_hotkey
 from src.presentation.widgets.camera_preview import CameraPreview
 
@@ -202,7 +208,7 @@ class SettingsPage(QWidget):
 
         self.ignored_inputs_input = QLineEdit()
         self.ignored_inputs_input.setPlaceholderText(
-            "Ej.: Alertas, Música de fondo"
+            "Ej.: Música de fondo (Multichat y Alertas ya se ignoran solas)"
         )
 
         auto_form.addRow("", self.auto_clip_check)
@@ -312,6 +318,124 @@ class SettingsPage(QWidget):
         vod_form.addRow("", self.vod_delete_check)
         vod_form.addRow("Por directo", self.vod_max_input)
 
+        # --- Vídeo para YouTube ----------------------------------------
+        youtube_card, youtube_form = self._card(
+            "Vídeo para YouTube",
+            "Con la transcripción del directo, Gemini elige los mejores "
+            "tramos en orden y la app monta un vídeo horizontal (1920x1080) "
+            "sin tiempos muertos, con capítulos, título, descripción y "
+            "etiquetas listos para copiar, y un resumen del directo con un "
+            "prompt para hacer la miniatura con otra IA. También puedes crearlo a mano "
+            "desde Grabaciones. La grabación no se borra hasta que el "
+            "vídeo esté hecho."
+        )
+
+        self.youtube_auto_check = QCheckBox(
+            "Crear el vídeo para YouTube (con título y resumen) al "
+            "terminar el directo"
+        )
+        self.youtube_minutes_input = QSpinBox()
+        self.youtube_minutes_input.setRange(3, 60)
+        self.youtube_minutes_input.setSuffix(" minutos como máximo")
+        self.youtube_subtitles_check = QCheckBox("Subtítulos")
+        self.youtube_music_check = QCheckBox(
+            "Música de fondo (la misma canción o carpeta que los Shorts)"
+        )
+        self.youtube_intro_input = QLineEdit()
+        self.youtube_intro_input.setPlaceholderText("Sin intro")
+        self.youtube_intro_input.setClearButtonEnabled(True)
+        self.youtube_outro_input = QLineEdit()
+        self.youtube_outro_input.setPlaceholderText("Sin outro")
+        self.youtube_outro_input.setClearButtonEnabled(True)
+
+        def video_row(line_edit, title):
+            button = QPushButton("Elegir…")
+            button.setObjectName("secondary")
+            button.clicked.connect(
+                lambda: self._choose_video_file(line_edit, title)
+            )
+            row = QHBoxLayout()
+            row.addWidget(line_edit, 1)
+            row.addWidget(button)
+            return row
+
+        youtube_form.addRow("", self.youtube_auto_check)
+        youtube_form.addRow("Duración máxima", self.youtube_minutes_input)
+        youtube_form.addRow("", self.youtube_subtitles_check)
+        youtube_form.addRow("", self.youtube_music_check)
+        youtube_form.addRow(
+            "Intro", video_row(self.youtube_intro_input, "Vídeo de intro")
+        )
+        youtube_form.addRow(
+            "Outro", video_row(self.youtube_outro_input, "Vídeo de outro")
+        )
+
+        self.openai_key_input = QLineEdit()
+        self.openai_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.openai_key_input.setPlaceholderText(
+            "Opcional: clave de OpenAI para miniaturas con IA"
+        )
+        self.openai_model_input = QLineEdit()
+        self.openai_model_input.setPlaceholderText("gpt-image-1")
+        self.openai_quality_combo = QComboBox()
+        for label, value in (
+            ("Baja (más barata)", "low"),
+            ("Media", "medium"),
+            ("Alta (más cara)", "high"),
+        ):
+            self.openai_quality_combo.addItem(label, value)
+        openai_hint = QLabel(
+            "La portada es una ilustración nueva (no un fotograma del "
+            "directo) con el estilo y la mascota de tu portada de "
+            "referencia, el logo del juego y una escena del mejor momento "
+            "que describe Gemini. Pollinations es gratis pero no ve tu "
+            "portada (la mascota sale de su descripción); Gemini sí la ve "
+            "y usa tu clave; OpenAI se paga por imagen. Si todos fallan, "
+            "se crean miniaturas de plantilla."
+        )
+        openai_hint.setObjectName("muted")
+        openai_hint.setWordWrap(True)
+        self.youtube_make_thumbnails_check = QCheckBox(
+            "Crear también miniaturas al hacer el vídeo (si no, solo el "
+            "resumen y el prompt para hacerla tú)"
+        )
+        self.youtube_ai_thumbnail_check = QCheckBox(
+            "Con IA (si no, de plantilla con fotogramas)"
+        )
+        self.youtube_reference_input = QLineEdit()
+        self.youtube_reference_input.setPlaceholderText(
+            "data/referencia_miniatura.png"
+        )
+        self.youtube_reference_input.setClearButtonEnabled(True)
+        reference_button = QPushButton("Elegir…")
+        reference_button.setObjectName("secondary")
+        reference_button.clicked.connect(self._choose_reference_image)
+        reference_row = QHBoxLayout()
+        reference_row.addWidget(self.youtube_reference_input, 1)
+        reference_row.addWidget(reference_button)
+        self.youtube_mascot_input = QLineEdit()
+        self.youtube_mascot_input.setPlaceholderText(
+            "Gato atigrado con visor VR de galaxia, auriculares y sudadera "
+            "con corona (en inglés funciona mejor)"
+        )
+        self.thumbnail_provider_combo = QComboBox()
+        for label, value in (
+            ("Automático (OpenAI → Gemini → Pollinations gratis)", "auto"),
+            ("Pollinations (gratis, sin cuenta)", "pollinations"),
+            ("Gemini (tu clave de Gemini)", "gemini"),
+            ("OpenAI (de pago)", "openai"),
+        ):
+            self.thumbnail_provider_combo.addItem(label, value)
+        youtube_form.addRow("Portada con", self.thumbnail_provider_combo)
+        youtube_form.addRow("", self.youtube_make_thumbnails_check)
+        youtube_form.addRow("", self.youtube_ai_thumbnail_check)
+        youtube_form.addRow("Clave de OpenAI", self.openai_key_input)
+        youtube_form.addRow("Portada de referencia", reference_row)
+        youtube_form.addRow("Tu mascota", self.youtube_mascot_input)
+        youtube_form.addRow("Modelo de imagen", self.openai_model_input)
+        youtube_form.addRow("Calidad", self.openai_quality_combo)
+        youtube_form.addRow("", openai_hint)
+
         # --- Limpieza --------------------------------------------------
         cleanup_card, cleanup_form = self._card(
             "Limpieza",
@@ -400,6 +524,47 @@ class SettingsPage(QWidget):
         short_form.addRow("", self.camera_status_label)
         short_form.addRow("Vista previa", self.camera_preview)
 
+        # Música de fondo de los Shorts automáticos.
+        self.short_music_input = QLineEdit()
+        self.short_music_input.setPlaceholderText(
+            "Sin música (elige una canción o una carpeta)"
+        )
+        self.short_music_input.setClearButtonEnabled(True)
+        self.short_music_input.setToolTip(
+            "Con una carpeta, cada Short usa una canción al azar. Si dentro "
+            "hay subcarpetas epico, gracioso, tenso, emotivo y chill, la IA "
+            "elige el ambiente de cada clip y la canción sale de esa "
+            "subcarpeta."
+        )
+        music_file_button = QPushButton("Canción…")
+        music_file_button.setObjectName("secondary")
+        music_file_button.clicked.connect(self._choose_short_music_file)
+        music_folder_button = QPushButton("Carpeta…")
+        music_folder_button.setObjectName("secondary")
+        music_folder_button.clicked.connect(self._choose_short_music_folder)
+        music_row = QHBoxLayout()
+        music_row.addWidget(self.short_music_input, 1)
+        music_row.addWidget(music_file_button)
+        music_row.addWidget(music_folder_button)
+
+        self.music_volume_input = QSpinBox()
+        self.music_volume_input.setRange(0, 100)
+        self.music_volume_input.setSuffix(" %")
+        self.music_duck_check = QCheckBox(
+            "Bajar la música cuando hablo (también en el Editor)"
+        )
+        short_form.addRow("Música de fondo", music_row)
+        music_hint = QLabel(
+            "Con una carpeta, cada Short usa una canción al azar. Si dentro "
+            "creas las subcarpetas epico, gracioso, tenso, emotivo y chill, "
+            "la IA elige el ambiente de cada clip y la canción sale de ahí."
+        )
+        music_hint.setObjectName("muted")
+        music_hint.setWordWrap(True)
+        short_form.addRow("", music_hint)
+        short_form.addRow("Volumen de la música", self.music_volume_input)
+        short_form.addRow("", self.music_duck_check)
+
         # --- Atajos globales --------------------------------------------
         hotkeys_card, hotkeys_form = self._card(
             "Atajos de teclado globales",
@@ -441,6 +606,7 @@ class SettingsPage(QWidget):
         layout.addWidget(auto_card)
         layout.addWidget(ai_card)
         layout.addWidget(vod_card)
+        layout.addWidget(youtube_card)
         layout.addWidget(short_card)
         layout.addWidget(cleanup_card)
         layout.addWidget(clips_card)
@@ -507,6 +673,20 @@ class SettingsPage(QWidget):
         self.vod_enabled_check.setChecked(settings.vod_analysis_enabled)
         self.vod_delete_check.setChecked(settings.vod_delete_after)
         self.vod_max_input.setValue(settings.vod_max_moments)
+        self.youtube_auto_check.setChecked(settings.youtube_auto)
+        self.youtube_minutes_input.setValue(settings.youtube_target_minutes)
+        self.youtube_subtitles_check.setChecked(settings.youtube_subtitles)
+        self.youtube_music_check.setChecked(settings.youtube_music)
+        self.youtube_intro_input.setText(settings.youtube_intro_path)
+        self.youtube_outro_input.setText(settings.youtube_outro_path)
+        self.openai_key_input.setText(settings.openai_api_key)
+        self.youtube_ai_thumbnail_check.setChecked(settings.youtube_ai_thumbnail)
+        self.youtube_make_thumbnails_check.setChecked(settings.youtube_make_thumbnails)
+        self._select_data(self.thumbnail_provider_combo, settings.thumbnail_provider)
+        self.youtube_reference_input.setText(settings.youtube_thumbnail_reference)
+        self.youtube_mascot_input.setText(settings.youtube_mascot)
+        self.openai_model_input.setText(settings.openai_image_model)
+        self._select_data(self.openai_quality_combo, settings.openai_image_quality)
         self.gemini_key_input.setText(settings.gemini_api_key)
         self.gemini_model_input.setText(settings.gemini_model)
         self.ai_keep_score_input.setValue(settings.ai_keep_score)
@@ -519,6 +699,9 @@ class SettingsPage(QWidget):
         self._select_data(self.short_layout_combo, settings.short_layout)
         self.camera_auto_check.setChecked(settings.camera_auto_detect)
         self.set_camera_rect(parse_rect(settings.camera_rect))
+        self.short_music_input.setText(settings.short_music_path)
+        self.music_volume_input.setValue(settings.music_volume)
+        self.music_duck_check.setChecked(settings.music_duck)
 
         self.hotkeys_check.setChecked(settings.hotkeys_enabled)
         self.hotkey_clip_input.setText(settings.hotkey_clip)
@@ -588,6 +771,22 @@ class SettingsPage(QWidget):
             vod_analysis_enabled=self.vod_enabled_check.isChecked(),
             vod_delete_after=self.vod_delete_check.isChecked(),
             vod_max_moments=self.vod_max_input.value(),
+            youtube_auto=self.youtube_auto_check.isChecked(),
+            youtube_target_minutes=self.youtube_minutes_input.value(),
+            youtube_subtitles=self.youtube_subtitles_check.isChecked(),
+            youtube_music=self.youtube_music_check.isChecked(),
+            youtube_intro_path=self.youtube_intro_input.text().strip(),
+            youtube_outro_path=self.youtube_outro_input.text().strip(),
+            openai_api_key=self.openai_key_input.text().strip(),
+            youtube_ai_thumbnail=self.youtube_ai_thumbnail_check.isChecked(),
+            youtube_make_thumbnails=self.youtube_make_thumbnails_check.isChecked(),
+            thumbnail_provider=self.thumbnail_provider_combo.currentData(),
+            youtube_thumbnail_reference=self.youtube_reference_input.text().strip(),
+            youtube_mascot=self.youtube_mascot_input.text().strip(),
+            openai_image_model=(
+                self.openai_model_input.text().strip() or "gpt-image-1"
+            ),
+            openai_image_quality=self.openai_quality_combo.currentData(),
             gemini_api_key=self.gemini_key_input.text().strip(),
             gemini_model=(
                 self.gemini_model_input.text().strip() or "gemini-flash-latest"
@@ -600,6 +799,9 @@ class SettingsPage(QWidget):
             short_layout=self.short_layout_combo.currentData(),
             camera_auto_detect=self.camera_auto_check.isChecked(),
             camera_rect=self._camera_rect_text(),
+            short_music_path=self.short_music_input.text().strip(),
+            music_volume=self.music_volume_input.value(),
+            music_duck=self.music_duck_check.isChecked(),
             hotkeys_enabled=self.hotkeys_check.isChecked(),
             hotkey_clip=self.hotkey_clip_input.text().strip(),
             hotkey_marker=self.hotkey_marker_input.text().strip(),
@@ -622,7 +824,56 @@ class SettingsPage(QWidget):
             ):
                 return "Los dos atajos no pueden ser iguales."
 
+        if settings.short_music_path and pick_track(settings.short_music_path) is None:
+            return (
+                "Música de fondo: no es una canción ni una carpeta con "
+                "canciones (mp3, wav, m4a, ogg, flac…)."
+            )
+
+        for label, path in (
+            ("Intro", settings.youtube_intro_path),
+            ("Outro", settings.youtube_outro_path),
+        ):
+            if path and not Path(path).is_file():
+                return f"{label} del vídeo de YouTube: no existe el archivo."
+
+        reference = settings.youtube_thumbnail_reference
+        if reference and not Path(reference).is_file():
+            return "Portada de referencia: no existe el archivo."
+
         return None
+
+    def _choose_reference_image(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Portada de referencia", self.youtube_reference_input.text(),
+            "Imagen (*.png *.jpg *.jpeg *.webp)",
+        )
+        if path:
+            self.youtube_reference_input.setText(path)
+
+    def _choose_video_file(self, line_edit, title):
+        path, _ = QFileDialog.getOpenFileName(
+            self, title, line_edit.text(),
+            "Vídeo (*.mp4 *.mov *.mkv *.webm *.avi)",
+        )
+        if path:
+            line_edit.setText(path)
+
+    def _choose_short_music_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Música de fondo para los Shorts",
+            self.short_music_input.text(), AUDIO_FILE_FILTER,
+        )
+        if path:
+            self.short_music_input.setText(path)
+
+    def _choose_short_music_folder(self):
+        path = QFileDialog.getExistingDirectory(
+            self, "Carpeta de música para los Shorts",
+            self.short_music_input.text(),
+        )
+        if path:
+            self.short_music_input.setText(path)
 
     def _on_save_clicked(self):
         settings = self.current_settings()

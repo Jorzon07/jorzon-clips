@@ -45,3 +45,7 @@ class AutoClip:
     feedback: str = ""
     # Subtítulos corregidos a mano (JSON de phrase_chunks), o "".
     subtitles_json: str = ""
+    # Ambiente para la música de fondo, según la IA ("epico"...), o "".
+    mood: str = ""
+    # Ideas de música para TikTok (JSON: [{"style", "search"}]), o "".
+    music_json: str = ""

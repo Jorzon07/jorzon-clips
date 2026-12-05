@@ -50,13 +50,14 @@ class HomeMixin:
         if clip is None or not clip.short_path or not Path(clip.short_path).is_file():
             self.open_auto_clip(clip_id)
             return
-        from src.domain.services.publish import publish_text
+        from src.domain.services.publish import music_ideas, music_text, publish_text
         from src.presentation.dialogs.short_preview import ShortPreviewDialog
 
         ShortPreviewDialog(
             clip.short_path,
             title=clip.title,
             text=publish_text(clip.title, clip.description, clip.hashtags),
+            music=music_text(music_ideas(clip)),
             parent=self,
         ).exec()
 

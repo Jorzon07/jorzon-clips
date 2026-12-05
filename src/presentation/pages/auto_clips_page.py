@@ -16,7 +16,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from src.domain.services.publish import publish_text
+from src.presentation.widgets.job_progress import JobProgress
+from src.domain.services.publish import music_ideas, music_text, publish_text
 from src.domain.models.auto_clip import (
     STATUS_ANALYZING,
     STATUS_DISCARDED,
@@ -104,6 +105,10 @@ class AutoClipsPage(QWidget):
         self.vod_label.setObjectName("tip")
         self.vod_label.setWordWrap(True)
         self.vod_label.hide()
+
+        # Barras de progreso con el tiempo que falta y botón de pausa.
+        self.vod_progress = JobProgress("Directo completo")
+        self.clips_progress = JobProgress("Clips en cola")
 
         # Pestañas de filtro.
         tabs = QHBoxLayout()
@@ -204,6 +209,8 @@ class AutoClipsPage(QWidget):
         layout.addLayout(header)
         layout.addWidget(audio_card)
         layout.addWidget(self.vod_label)
+        layout.addWidget(self.vod_progress)
+        layout.addWidget(self.clips_progress)
         layout.addLayout(tabs)
         layout.addWidget(self.selection_bar)
         layout.addWidget(self.empty_label, 1)
@@ -292,6 +299,9 @@ class AutoClipsPage(QWidget):
             lines.append(clip.hashtags)
         if clip.reasons:
             lines.append(clip.reasons[:200])
+        music = music_text(music_ideas(clip))
+        if music:
+            lines.append(music)
         if clip.error:
             lines.append(f"Error: {clip.error[:160]}")
         if clip.transcript:
@@ -382,6 +392,7 @@ class AutoClipsPage(QWidget):
                 clip.short_path,
                 title=clip.title,
                 text=publish_text(clip.title, clip.description, clip.hashtags),
+                music=music_text(music_ideas(clip)),
                 parent=self,
             )
             dialog.exec()

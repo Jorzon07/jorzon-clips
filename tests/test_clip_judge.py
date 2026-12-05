@@ -177,3 +177,75 @@ def test_publish_helpers():
     assert publish_text("T", "D", "#a #b") == "T\n\nD\n\n#a #b"
     verdict = parse_verdict(json.dumps(_verdict(description="Qué susto", hashtags=["#Minecraft"])))
     assert verdict["description"] == "Qué susto" and verdict["hashtags"] == ["#minecraft"]
+
+
+def test_verdict_and_moments_carry_the_music_mood():
+    import json
+
+    from src.domain.services.clip_scoring import ClipAnalysis, apply_verdict
+    from src.infrastructure.ai.clip_judge import (
+        MOMENTS_SCHEMA, PROMPT, RESPONSE_SCHEMA, VOD_PROMPT, parse_moments,
+        parse_verdict,
+    )
+
+    assert "mood" in RESPONSE_SCHEMA["required"]
+    assert "mood" in MOMENTS_SCHEMA["properties"]["moments"]["items"]["required"]
+    assert "epico" in PROMPT and "epico" in VOD_PROMPT
+
+    base = {"score": 80, "keep": True, "category": "jugada", "title": "t",
+            "start": 0, "end": 20, "reason": "r", "description": "d",
+            "hashtags": []}
+    assert parse_verdict(json.dumps({**base, "mood": "Épico"}))["mood"] == "epico"
+    assert parse_verdict(json.dumps({**base, "mood": "rarito"}))["mood"] == ""
+    assert parse_verdict(json.dumps(base))["mood"] == ""
+
+    moments = parse_moments(json.dumps({"moments": [{**base, "mood": "tenso"}]}), 60)
+    assert moments[0]["mood"] == "tenso"
+
+    analysis = ClipAnalysis(score=10, keep=False, suggested_start=0,
+                            suggested_end=20, transcript="")
+    verdict = parse_verdict(json.dumps({**base, "mood": "gracioso"}))
+    assert apply_verdict(analysis, verdict, {"segments": []}, 30).mood == "gracioso"
+
+
+def test_verdict_carries_tiktok_music_ideas():
+    import json
+
+    from src.domain.services.clip_scoring import ClipAnalysis, apply_verdict
+    from src.domain.services.publish import music_text
+    from src.infrastructure.ai.clip_judge import (
+        MOMENTS_SCHEMA, PROMPT, RESPONSE_SCHEMA, VOD_PROMPT, parse_moments,
+        parse_verdict,
+    )
+
+    assert "music" in RESPONSE_SCHEMA["required"]
+    assert "music" in MOMENTS_SCHEMA["properties"]["moments"]["items"]["required"]
+    assert "TikTok" in PROMPT and "buscador de sonidos" in VOD_PROMPT
+
+    ideas = [
+        {"style": "Phonk agresivo para la jugada", "search": "phonk gaming"},
+        {"style": "", "search": "PHONK GAMING"},          # repetida
+        {"style": "", "search": ""},                      # vacía
+        {"style": "Épica orquestal", "search": "epic orchestra"},
+        {"style": "Trap lento", "search": "slowed trap"},
+        {"style": "Sobra", "search": "cuarta"},
+    ]
+    base = {"score": 80, "keep": True, "category": "jugada", "title": "t",
+            "start": 0, "end": 20, "reason": "r", "description": "d",
+            "hashtags": [], "mood": "epico", "music": ideas}
+    verdict = parse_verdict(json.dumps(base))
+    assert [i["search"] for i in verdict["music"]] == [
+        "phonk gaming", "epic orchestra", "slowed trap"]
+    assert parse_verdict(json.dumps({**base, "music": "nada"}))["music"] == []
+
+    moments = parse_moments(json.dumps({"moments": [base]}), 60)
+    assert len(moments[0]["music"]) == 3
+
+    analysis = ClipAnalysis(score=10, keep=False, suggested_start=0,
+                            suggested_end=20, transcript="")
+    assert apply_verdict(analysis, verdict, {"segments": []}, 30).music == verdict["music"]
+
+    text = music_text(verdict["music"])
+    assert text.startswith("Música para TikTok:")
+    assert "1. Phonk agresivo para la jugada (busca: phonk gaming)" in text
+    assert music_text([]) == ""

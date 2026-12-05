@@ -8,93 +8,68 @@
 
 Borrar la grabación completa lo hace la ventana principal cuando ha
 registrado todos los clips.
+
+Se puede pausar: la transcripción, la elección de Gemini y los recortes
+hechos se guardan, y al continuar se sigue desde ahí.
 """
 
-import queue
-import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal
-
+from src.application.job_worker import PausableJobWorker
+from src.domain.services.eta import stage_fraction
 from src.domain.services.vod_moments import cut_window, sub_transcript
 from src.infrastructure.ai.clip_judge import GeminiClipJudge
+from src.infrastructure.ai.transcript_cache import get_or_transcribe
 from src.infrastructure.app_logging import get_logger
+from src.infrastructure.job_checkpoint import clear_job, load_state, update_state
 from src.infrastructure.media.segment_cutter import cut_segment
 
 
 log = get_logger("vod")
 
+JOB_KIND = "vod"
 
-class VodAnalysisWorker(QObject):
+# Peso aproximado de cada paso en la barra (Whisper es lo que más tarda).
+STAGES = [("transcribe", 85), ("gemini", 5), ("cut", 10)]
 
-    # (ruta, texto para mostrar)
-    progress = Signal(str, str)
-    # (ruta, {"moments": [...], "segments": n})
-    finished = Signal(str, dict)
-    failed = Signal(str, str)
 
-    def __init__(self, transcriber_provider, parent=None):
-        super().__init__(parent)
-        self._transcriber_provider = transcriber_provider
-        self._jobs = queue.Queue()
-        self._stopping = threading.Event()
-        self._current = None
-        self._thread = threading.Thread(
-            target=self._run, name="vod-analysis", daemon=True
-        )
+class VodAnalysisWorker(PausableJobWorker):
 
-    def start(self):
-        self._thread.start()
-
-    def stop(self):
-        self._stopping.set()
-        self._jobs.put(None)
+    thread_name = "vod-analysis"
 
     def enqueue(self, job):
         """job: path, duration, started_at, existing, model, language,
         api_key, gemini_model, context, max_moments, output_dir, use_gpu."""
-        self._jobs.put(job)
+        super().enqueue(job)
 
-    def busy(self):
-        return self._current is not None or not self._jobs.empty()
+    def _log_error(self, path):
+        log.exception("Error analizando el directo %s", path)
 
-    # ------------------------------------------------------------------
-
-    def _run(self):
-        while not self._stopping.is_set():
-            job = self._jobs.get()
-            if job is None:
-                break
-
-            path = job["path"]
-            self._current = path
-            try:
-                result = self._analyze(job)
-            except Exception as error:
-                if self._stopping.is_set():
-                    break
-                log.exception("Error analizando el directo %s", path)
-                self.failed.emit(path, str(error) or type(error).__name__)
-            else:
-                if not self._stopping.is_set():
-                    self.finished.emit(path, result)
-            finally:
-                self._current = None
+    def _process(self, job):
+        result = self._analyze(job)
+        clear_job(JOB_KIND, job["path"])
+        return result
 
     def _analyze(self, job):
         path = job["path"]
         name = Path(path).name
         duration = float(job["duration"])
+        state = load_state(JOB_KIND, path)
 
-        self.progress.emit(path, "Transcribiendo el directo (0 %)…")
+        self._say(path, "Transcribiendo el directo (0 %)…", 0.0)
         transcriber = self._transcriber_provider(job["model"], job["language"])
-        transcript = transcriber.transcribe_long(
+        # Se guarda para el vídeo de YouTube (y para reintentar).
+        transcript = get_or_transcribe(
+            transcriber,
             path,
             duration,
-            progress=lambda fraction: self.progress.emit(
-                path, f"Transcribiendo el directo ({fraction * 100:.0f} %)…"
+            job["model"],
+            job["language"],
+            progress=lambda fraction: self._say(
+                path, f"Transcribiendo el directo ({fraction * 100:.0f} %)…",
+                stage_fraction(STAGES, "transcribe", fraction),
             ),
-            should_stop=self._stopping.is_set,
+            should_stop=self.should_stop,
         )
         log.info(
             "Directo transcrito: %s (%d frases)", name,
@@ -106,39 +81,54 @@ class VodAnalysisWorker(QObject):
                 "Falta la clave de Gemini: sin ella no se pueden elegir "
                 "los momentos del directo completo."
             )
+        if self.should_stop():
+            raise InterruptedError("Pausado.")
 
-        self.progress.emit(path, "Gemini está eligiendo los mejores momentos…")
-        judge = GeminiClipJudge(job["api_key"], job.get("gemini_model"), timeout=240)
-        moments = judge.pick_moments(
-            transcript,
-            duration,
-            context=job.get("context", ""),
-            existing=job.get("existing", ()),
-            max_moments=job.get("max_moments", 8),
-        )
-        log.info(
-            "Gemini eligió %d momentos de %s (%s): %s", len(moments), name,
-            judge.model,
-            "; ".join(f"{m['score']} {m['title']}" for m in moments),
-        )
+        moments = state.get("moments")
+        if moments is None:
+            self._say(path, "Gemini está eligiendo los mejores momentos…",
+                      stage_fraction(STAGES, "gemini"))
+            judge = GeminiClipJudge(job["api_key"], job.get("gemini_model"), timeout=240)
+            moments = judge.pick_moments(
+                transcript,
+                duration,
+                context=job.get("context", ""),
+                existing=job.get("existing", ()),
+                max_moments=job.get("max_moments", 8),
+            )
+            log.info(
+                "Gemini eligió %d momentos de %s (%s): %s", len(moments), name,
+                judge.model,
+                "; ".join(f"{m['score']} {m['title']}" for m in moments),
+            )
+            state = update_state(JOB_KIND, path, moments=moments, cut=[])
+        else:
+            log.info("Momentos de Gemini reutilizados: %s (%d)", name, len(moments))
 
         output_dir = Path(job["output_dir"])
         stem = Path(path).stem
         results = []
+        cut_done = set(state.get("cut") or [])
 
         for index, moment in enumerate(moments, start=1):
-            if self._stopping.is_set():
-                raise InterruptedError("Análisis cancelado.")
+            if self.should_stop():
+                raise InterruptedError("Pausado.")
 
-            self.progress.emit(
-                path, f"Recortando momento {index} de {len(moments)}…"
-            )
             cut_start, cut_end = cut_window(moment["start"], moment["end"], duration)
             minutes = int(moment["start"] // 60)
             output = output_dir / f"{stem} - {minutes // 60}h{minutes % 60:02}m.mp4"
 
-            cut_segment(path, output, cut_start, cut_end - cut_start,
-                        use_gpu=job.get("use_gpu", True))
+            if index in cut_done and output.is_file():
+                log.info("Recorte ya hecho: %s", output.name)
+            else:
+                self._say(
+                    path, f"Recortando momento {index} de {len(moments)}…",
+                    stage_fraction(STAGES, "cut", (index - 1) / len(moments)),
+                )
+                cut_segment(path, output, cut_start, cut_end - cut_start,
+                            use_gpu=job.get("use_gpu", True))
+                cut_done.add(index)
+                update_state(JOB_KIND, path, cut=sorted(cut_done))
 
             results.append({
                 **moment,
@@ -150,4 +140,5 @@ class VodAnalysisWorker(QObject):
                 "transcript": sub_transcript(transcript, cut_start, cut_end),
             })
 
+        self._say(path, "Terminado.", 1.0)
         return {"moments": results, "segments": len(transcript.get("segments", []))}

@@ -9,6 +9,7 @@ risas, explosiones del juego… No necesita chat ni espectadores.
 Este módulo es Python puro (sin Qt ni OBS) para poder probarlo solo.
 """
 
+import logging
 import math
 import statistics
 from collections import deque
@@ -27,6 +28,47 @@ SENSITIVITY_PRESETS = {
 }
 
 SILENCE_DB = -60.0
+
+log = logging.getLogger("jorzon.detector")
+
+# Papel de cada fuente de audio de OBS según su nombre.
+ROLE_MIC = "mic"          # tu micrófono
+ROLE_FRIEND = "friend"    # voces de amigos (Discord)
+ROLE_GAME = "game"        # audio del juego en su propia fuente
+ROLE_OTHER = "other"      # audio del escritorio u otras mezclas
+ROLE_IGNORED = "ignored"  # chat leído en voz alta, alertas…
+
+# Fuentes que nunca disparan un clip: el chat leído por TTS o las
+# alertas suenan fuerte pero no son una reacción.
+DEFAULT_IGNORED_WORDS = ("multichat", "alerta", "alert", "tts")
+GAME_WORDS = ("juego", "game")
+FRIEND_WORDS = ("discord",)
+
+
+def input_role(name, mic_inputs=()):
+    """Papel de una fuente de audio de OBS a partir de su nombre."""
+    lowered = (name or "").lower()
+    if name in mic_inputs or "mic" in lowered or "micro" in lowered:
+        return ROLE_MIC
+    if any(word in lowered for word in DEFAULT_IGNORED_WORDS):
+        return ROLE_IGNORED
+    if any(word in lowered for word in FRIEND_WORDS):
+        return ROLE_FRIEND
+    # "Captura de juego" también tiene audio propio: cuenta como juego.
+    if any(word in lowered for word in GAME_WORDS):
+        return ROLE_GAME
+    return ROLE_OTHER
+
+
+def describe_input(name, is_mic=False):
+    """Texto corto para Gemini sobre de dónde vino el pico de volumen."""
+    role = ROLE_MIC if is_mic else input_role(name)
+    return {
+        ROLE_MIC: "micrófono del streamer",
+        ROLE_FRIEND: "voces de los amigos en Discord",
+        ROLE_GAME: "audio del juego (sin voces)",
+        ROLE_IGNORED: "chat o alertas del directo",
+    }.get(role, "audio del escritorio: juego, música o amigos en Discord")
 
 
 def multiplier_to_db(value):
@@ -59,6 +101,13 @@ class DetectorConfig:
     # cualquier risa de un amigo guardaría un clip en el que tú no
     # sales reaccionando.
     friend_extra_db: float = 3.0
+    # Un pico del juego (disparo, explosión) solo cuenta si tu micro
+    # también reacciona: subir al menos esto sobre lo habitual…
+    game_mic_reaction_db: float = 5.0
+    # …entre unos segundos antes del pico y el final del momento.
+    game_reaction_lead_seconds: float = 3.0
+    # Salvo que el pico del juego sea enorme.
+    game_alone_db: float = 20.0
     # Si pasa este tiempo sin ningún momento, el umbral baja poco a
     # poco (Gemini descarta después los flojos)…
     drought_seconds: float = 300.0
@@ -84,6 +133,7 @@ class Highlight:
     peak_excess_db: float
     peak_level_db: float
     is_mic: bool
+    role: str = ROLE_OTHER
 
     @property
     def score(self):
@@ -95,6 +145,7 @@ class Highlight:
 class _InputState:
     is_mic: bool
     is_friend: bool = False
+    role: str = ROLE_OTHER
     samples: deque = field(default_factory=deque)       # (t, dB)
     history: deque = field(default_factory=deque)       # (t, nivel suavizado)
     first_seen: Optional[float] = None
@@ -111,6 +162,8 @@ class AudioHighlightDetector:
         self.ignored_inputs = {name.lower() for name in ignored_inputs}
 
         self._inputs: Dict[str, _InputState] = {}
+        # Momentos recientes en que el micro subió (para el juego).
+        self._mic_reactions = deque()
 
         self._active = None            # datos del momento en curso
         self._last_emitted_at = None
@@ -122,10 +175,12 @@ class AudioHighlightDetector:
     # ------------------------------------------------------------------
 
     def is_mic(self, name):
-        if name in self.mic_inputs:
-            return True
-        lowered = name.lower()
-        return "mic" in lowered or "micro" in lowered
+        return input_role(name, self.mic_inputs) == ROLE_MIC
+
+    def role(self, name):
+        if name.lower() in self.ignored_inputs:
+            return ROLE_IGNORED
+        return input_role(name, self.mic_inputs)
 
     @staticmethod
     def is_friend(name):
@@ -143,19 +198,24 @@ class AudioHighlightDetector:
             self._started_at = now
 
         for name, level_db in levels_db.items():
-            if name.lower() in self.ignored_inputs:
-                continue
-
             state = self._inputs.get(name)
 
             if state is None:
+                role = self.role(name)
+                if role == ROLE_IGNORED:
+                    continue
                 state = _InputState(
-                    is_mic=self.is_mic(name), is_friend=self.is_friend(name)
+                    is_mic=role == ROLE_MIC,
+                    is_friend=role == ROLE_FRIEND,
+                    role=role,
                 )
                 state.first_seen = now
                 self._inputs[name] = state
 
             self._update_input(state, now, level_db)
+
+            if state.is_mic:
+                self._note_mic_reaction(state, now)
 
             stats = self._stats.setdefault(name, {"max": SILENCE_DB, "n": 0})
             stats["max"] = max(stats["max"], state.level)
@@ -198,6 +258,16 @@ class AudioHighlightDetector:
                 state.baseline = statistics.median(active)
             else:
                 state.baseline = None
+
+    def _note_mic_reaction(self, state, now):
+        baseline = state.baseline if state.baseline is not None else -45.0
+        if state.level - baseline >= self.config.game_mic_reaction_db:
+            self._mic_reactions.append(now)
+        while self._mic_reactions and self._mic_reactions[0] < now - 60.0:
+            self._mic_reactions.popleft()
+
+    def _mic_reacted(self, start, end):
+        return any(start <= t <= end for t in self._mic_reactions)
 
     def _evaluate(self, state, now):
         """Devolver (margen, exceso) si la fuente supera los umbrales."""
@@ -271,6 +341,7 @@ class AudioHighlightDetector:
                 "last_above": now,
                 "name": name,
                 "is_mic": state.is_mic,
+                "role": state.role,
                 "peak_excess": excess,
                 "peak_level": state.level,
             }
@@ -285,6 +356,7 @@ class AudioHighlightDetector:
                 active["peak_level"] = state.level
                 active["name"] = name
                 active["is_mic"] = state.is_mic
+                active["role"] = state.role
 
         sustained = active["last_above"] - active["started_at"]
         released = now - active["last_above"] >= config.release_seconds
@@ -299,6 +371,20 @@ class AudioHighlightDetector:
             # Un golpe corto (un clic, una tos): no cuenta.
             return None
 
+        if (
+            active["role"] == ROLE_GAME
+            and active["peak_excess"] < config.game_alone_db
+            and not self._mic_reacted(
+                active["started_at"] - config.game_reaction_lead_seconds, now
+            )
+        ):
+            # Ruido del juego sin reacción tuya: casi nunca es un clip.
+            log.info(
+                "Pico de %s +%.1f dB descartado: el micro no reaccionó",
+                active["name"], active["peak_excess"],
+            )
+            return None
+
         self._last_emitted_at = now
 
         return Highlight(
@@ -308,6 +394,7 @@ class AudioHighlightDetector:
             peak_excess_db=round(active["peak_excess"], 1),
             peak_level_db=round(active["peak_level"], 1),
             is_mic=active["is_mic"],
+            role=active["role"],
         )
 
     # ------------------------------------------------------------------
@@ -324,6 +411,8 @@ class AudioHighlightDetector:
                 "baseline": round(baseline, 1),
                 "threshold": round(max(baseline + above_db, absolute_db), 1),
                 "is_mic": state.is_mic,
+                "role": state.role,
+                "active": state.baseline is not None,
             }
 
         return result
@@ -345,5 +434,6 @@ class AudioHighlightDetector:
 
     def reset(self):
         self._inputs.clear()
+        self._mic_reactions.clear()
         self._active = None
         self._stats = {}

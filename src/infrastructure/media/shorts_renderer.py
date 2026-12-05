@@ -29,6 +29,11 @@ from src.domain.services.vertical_layout import (
     stacked_layout,
 )
 from src.infrastructure.app_logging import get_logger
+from src.infrastructure.media.background_music import (
+    music_audio_filter,
+    music_input_args,
+)
+from src.infrastructure.media.media_probe import probe_has_audio
 from src.infrastructure.paths import DATA_DIR
 
 
@@ -84,8 +89,11 @@ def render_short(
     use_gpu=True,
     chunks=None,
     karaoke=True,
+    music=None,
 ):
     """Crear el Short. Devuelve la ruta del archivo creado.
+
+    music: MusicOptions con la música de fondo (o None).
 
     chunks: frases corregidas a mano (tiempos del archivo, formato de
     phrase_chunks). Si no se dan, se crean a partir de words.
@@ -130,6 +138,15 @@ def render_short(
             else blurred_filter(subtitles_filter)
         )
 
+        music_args = []
+        audio_map = ["-map", "0:a:0?"]
+        if music is not None:
+            music_args = music_input_args(music)
+            graph += ";" + music_audio_filter(
+                duration, music, has_audio=probe_has_audio(source)
+            )
+            audio_map = ["-map", "[aout]"]
+
         temporary_output = temp / "short.mp4"
         encoders = ["h264_nvenc", "libx264"] if use_gpu else ["libx264"]
         last_error = ""
@@ -146,10 +163,11 @@ def render_short(
                 "-y", "-hide_banner", "-loglevel", "error",
                 "-ss", f"{float(start):.3f}",
                 "-i", str(source),
+                *music_args,
                 "-t", f"{duration:.3f}",
                 "-filter_complex", graph,
                 "-map", "[vout]",
-                "-map", "0:a?",
+                *audio_map,
                 *video_args,
                 "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "160k",

@@ -23,8 +23,18 @@ class AudioMeters(QWidget):
 
     def set_levels(self, audio, limit=3):
         """audio: {nombre: {"level": dB, "threshold": dB, "is_mic": bool}}"""
+        # Primero tu micro, luego Discord y el juego. Las fuentes que
+        # llevan todo el rato en silencio (p. ej. el audio del
+        # escritorio silenciado) no ocupan hueco.
+        priority = {"mic": 0, "friend": 1, "game": 2}
+        items = list((audio or {}).items())
+        sounding = [item for item in items if item[1].get("active", True)]
         ordered = sorted(
-            (audio or {}).items(), key=lambda item: not item[1].get("is_mic")
+            sounding or items,
+            key=lambda item: (
+                0 if item[1].get("is_mic") else
+                priority.get(item[1].get("role"), 3)
+            ),
         )[:limit]
         self._sources = [
             (name, info.get("level", MIN_DB), info.get("threshold"))

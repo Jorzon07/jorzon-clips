@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 
 from src.infrastructure.app_logging import get_logger
+from src.domain.services.highlight_detector import describe_input
 
 
 log = get_logger("ai_judge")
@@ -24,6 +25,21 @@ FALLBACK_MODELS = ["gemini-flash-lite-latest"]
 RETRY_OTHER_MODEL = (404, 429, 500, 503)
 
 CATEGORIES = ["humor", "reaccion", "jugada", "fallo", "historia", "ninguno"]
+# Ambiente de la música de fondo (nombres de las subcarpetas de música).
+MOODS = ["epico", "gracioso", "tenso", "emotivo", "chill"]
+
+# Ideas de música para ponerla al subir el clip a TikTok.
+MUSIC_SCHEMA = {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "style": {"type": "STRING"},
+                    "search": {"type": "STRING"},
+                },
+                "required": ["style", "search"],
+            },
+        }
 
 RESPONSE_SCHEMA = {
     "type": "OBJECT",
@@ -37,9 +53,11 @@ RESPONSE_SCHEMA = {
         "reason": {"type": "STRING"},
         "description": {"type": "STRING"},
         "hashtags": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "mood": {"type": "STRING", "enum": MOODS},
+        "music": MUSIC_SCHEMA,
     },
     "required": ["score", "keep", "category", "title", "start", "end",
-                 "reason", "description", "hashtags"],
+                 "reason", "description", "hashtags", "mood", "music"],
 }
 
 PROMPT = """Eres editor de clips para TikTok, YouTube Shorts y Reels de un \
@@ -75,6 +93,16 @@ description: 1-2 frases en español para la descripción del vídeo, con \
 gancho y sin hashtags.
 hashtags: 3 a 6 hashtags en minúsculas sin espacios (incluye el juego si \
 se sabe; nada de #fyp genéricos repetidos).
+mood: ambiente de la música de fondo que le pega al clip: "epico" \
+(jugadas, victorias, momentos de subidón), "gracioso" (humor, fallos \
+tontos), "tenso" (miedo, sustos, situaciones al límite), "emotivo" \
+(historias o momentos sentidos) o "chill" (charla tranquila, momentos \
+relajados).
+music: 3 ideas distintas de música de fondo para cuando lo suba a \
+TikTok, que peguen con el mood. Cada una con style (una frase corta: \
+género o tipo de sonido y por qué encaja) y search (lo que escribiría en \
+el buscador de sonidos de TikTok, 2 a 5 palabras; puede ser un género, \
+un tipo de sonido o una canción muy conocida que suela usarse así).
 
 Transcripción:
 {lines}
@@ -97,9 +125,12 @@ MOMENTS_SCHEMA = {
                     "reason": {"type": "STRING"},
                     "description": {"type": "STRING"},
                     "hashtags": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "mood": {"type": "STRING", "enum": MOODS},
+                    "music": MUSIC_SCHEMA,
                 },
                 "required": ["score", "category", "title", "start", "end",
-                             "reason", "description", "hashtags"],
+                             "reason", "description", "hashtags", "mood",
+                             "music"],
             },
         },
     },
@@ -130,10 +161,42 @@ description: 1-2 frases en español para la descripción del vídeo, con \
 gancho y sin hashtags.
 hashtags: 3 a 6 hashtags en minúsculas sin espacios (incluye el juego si \
 se sabe; nada de #fyp genéricos repetidos).
+mood: ambiente de la música de fondo que le pega al clip: "epico" \
+(jugadas, victorias, momentos de subidón), "gracioso" (humor, fallos \
+tontos), "tenso" (miedo, sustos, situaciones al límite), "emotivo" \
+(historias o momentos sentidos) o "chill" (charla tranquila, momentos \
+relajados).
+music: 3 ideas distintas de música de fondo para cuando lo suba a \
+TikTok, que peguen con el mood. Cada una con style (una frase corta: \
+género o tipo de sonido y por qué encaja) y search (lo que escribiría en \
+el buscador de sonidos de TikTok, 2 a 5 palabras; puede ser un género, \
+un tipo de sonido o una canción muy conocida que suela usarse así).
 
 Transcripción:
 {lines}
 """
+
+
+def clean_music(raw, limit=3):
+    """[{"style", "search"}, ...] sin vacíos ni repetidos."""
+    ideas = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        style = str(item.get("style") or "").strip()[:140]
+        search = str(item.get("search") or "").strip()[:60]
+        if not (style or search):
+            continue
+        if search and any(i["search"].lower() == search.lower() for i in ideas):
+            continue
+        ideas.append({"style": style, "search": search})
+    return ideas[:limit]
+
+
+def clean_mood(raw):
+    """Uno de MOODS, o "" si el modelo no dio uno válido."""
+    mood = str(raw or "").strip().lower().replace("é", "e")
+    return mood if mood in MOODS else ""
 
 
 def clean_hashtags(raw, limit=6):
@@ -197,6 +260,8 @@ def parse_moments(text, duration, max_moments=8):
                 "reason": str(item.get("reason") or "").strip(),
                 "description": str(item.get("description") or "").strip(),
                 "hashtags": clean_hashtags(item.get("hashtags")),
+                "mood": clean_mood(item.get("mood")),
+                "music": clean_music(item.get("music")),
             }
         except (KeyError, TypeError, ValueError):
             continue
@@ -240,8 +305,7 @@ def build_prompt(transcript, duration, trigger_start, trigger_end,
         trigger_start=float(trigger_start),
         trigger_end=float(trigger_end),
         input_name=input_name or "audio",
-        source="micrófono del streamer" if is_mic else
-               "audio del escritorio: juego, música o amigos en Discord",
+        source=describe_input(input_name, is_mic),
         context=context.strip() or "sin información",
         lines=lines,
     )
@@ -265,11 +329,242 @@ def parse_verdict(text):
             "reason": str(data.get("reason") or "").strip(),
             "description": str(data.get("description") or "").strip(),
             "hashtags": clean_hashtags(data.get("hashtags")),
+            "mood": clean_mood(data.get("mood")),
+            "music": clean_music(data.get("music")),
         }
     except (KeyError, TypeError, ValueError) as error:
         raise ClipJudgeError(f"Faltan datos en la respuesta de la IA: {text[:200]}") from error
 
     return verdict
+
+
+LONG_VIDEO_PROMPT = """Eres editor de vídeos de YouTube de un streamer \
+hispanohablante pequeño. Te paso la transcripción completa (con segundos) \
+de un directo de {duration}. Hay que convertirlo en UN vídeo horizontal \
+para YouTube de como máximo {target} minutos con lo más destacado del \
+directo.
+
+Sobre el canal: {context}
+
+Elige los tramos que se quedan, en orden cronológico, para que el vídeo \
+cuente lo que pasó en el directo y se vea entero sin aburrir:
+- humor, reacciones, jugadas, fallos, historias y momentos de tensión, \
+con el contexto mínimo para entenderlos;
+- cada tramo empieza al principio de una frase y termina tras el remate, \
+sin cortar frases; entre 20 s y 4 min por tramo;
+- descarta la charla de relleno, la logística (\"¿me oís?\", saludos \
+largos, esperas, cargas), los problemas técnicos y lo que solo entiende \
+quien estaba ahí;
+- la suma de los tramos debe quedar entre {min_target} y {target} \
+minutos y NUNCA pasar de {target}; si el directo no da para tanto, \
+mejor más corto que con relleno.
+
+Para cada tramo: start y end en segundos del directo, score 0-100 y \
+chapter: nombre corto del capítulo en español (máx. 40 caracteres) si \
+con ese tramo empieza una parte nueva del vídeo, o "" si sigue la misma. \
+Pon entre 3 y 10 capítulos en total y el primer tramo siempre con \
+capítulo.
+
+Del vídeo completo:
+title: título para YouTube en español (máx. 70 caracteres), llamativo \
+pero fiel a lo que pasa, sin hashtags ni mayúsculas en todo.
+description: 2-4 frases en español para la descripción, con gancho, sin \
+hashtags ni capítulos.
+tags: 5 a 12 etiquetas de YouTube en minúsculas (incluye el juego si se \
+sabe).
+thumbnail_text: 2 a 4 palabras en MAYÚSCULAS para la miniatura, que \
+den ganas de hacer clic (no repitas el título).
+game: nombre oficial del juego que se juega (tal como se escribe su \
+logo, p. ej. "R.E.P.O." o "Minecraft"), o "" si no se sabe.
+summary: resumen DETALLADO en español (200-350 palabras) de lo que pasó \
+en el directo, para que otra IA pueda diseñar la miniatura sin verlo: \
+juego y modo, con quién jugaba, la historia en orden, los momentos más \
+fuertes (sustos, fallos, risas, jugadas) con detalles visuales \
+(enemigos, lugares, objetos, colores), frases memorables entre comillas \
+y el ambiente general.
+thumbnail_prompt: prompt en español, listo para pegar en una IA de \
+imágenes, para crear la miniatura de YouTube 16:9 de este vídeo: \
+escena concreta del momento más llamativo, personajes y enemigos del \
+juego con expresiones exageradas, el logo del juego grande, colores \
+vivos y neón; indica que use la imagen de referencia adjunta para el \
+estilo y para la mascota del canal. Sin explicaciones, solo el prompt.
+thumbnail_scene: en inglés, 1-2 frases que describan una escena \
+ilustrada y exagerada del momento más fuerte del vídeo para la portada: \
+qué personajes, enemigos u objetos del juego aparecen y qué está \
+pasando (sin texto en la imagen).
+mood: ambiente de la música de fondo para el vídeo: "epico", \
+"gracioso", "tenso", "emotivo" o "chill".
+
+Transcripción:
+{lines}
+"""
+
+
+LONG_VIDEO_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "title": {"type": "STRING"},
+        "description": {"type": "STRING"},
+        "tags": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "thumbnail_text": {"type": "STRING"},
+        "game": {"type": "STRING"},
+        "thumbnail_scene": {"type": "STRING"},
+        "summary": {"type": "STRING"},
+        "thumbnail_prompt": {"type": "STRING"},
+        "mood": {"type": "STRING", "enum": MOODS},
+        "sections": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "start": {"type": "NUMBER"},
+                    "end": {"type": "NUMBER"},
+                    "score": {"type": "INTEGER"},
+                    "chapter": {"type": "STRING"},
+                },
+                "required": ["start", "end", "score", "chapter"],
+            },
+        },
+    },
+    "required": ["title", "description", "tags", "thumbnail_text", "game",
+                 "thumbnail_scene", "summary", "thumbnail_prompt", "mood",
+                 "sections"],
+}
+
+
+def build_long_video_prompt(transcript, duration, target_minutes=40,
+                            context="", max_chars=600000):
+    target = max(1, int(target_minutes))
+    return LONG_VIDEO_PROMPT.format(
+        duration=_clock(duration),
+        target=target,
+        min_target=max(1, round(target * 0.75)),
+        context=context.strip() or "sin información",
+        lines=format_transcript(transcript, max_chars=max_chars) or "(sin voz)",
+    )
+
+
+def clean_tags(raw, limit=12):
+    """Etiquetas de YouTube sin '#', repetidas ni vacías."""
+    tags = []
+    for item in raw or []:
+        tag = " ".join(str(item).replace("#", " ").split()).lower()[:40]
+        if tag and tag not in tags:
+            tags.append(tag)
+    return tags[:limit]
+
+
+def clean_sections(raw_sections, duration, min_section=8.0):
+    """Tramos válidos, en orden y sin solapes (los que se pisan se unen)."""
+    sections = []
+    for item in raw_sections or []:
+        try:
+            start = max(0.0, float(item["start"]))
+            end = min(float(duration), float(item["end"]))
+            score = max(0, min(100, int(round(float(item.get("score", 0))))))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if end - start < min_section:
+            continue
+        sections.append({
+            "start": start,
+            "end": end,
+            "score": score,
+            "chapter": " ".join(str(item.get("chapter") or "").split())[:40],
+        })
+
+    sections.sort(key=lambda s: s["start"])
+    merged = []
+    for section in sections:
+        if merged and section["start"] < merged[-1]["end"]:
+            last = merged[-1]
+            last["end"] = max(last["end"], section["end"])
+            last["score"] = max(last["score"], section["score"])
+            last["chapter"] = last["chapter"] or section["chapter"]
+            continue
+        merged.append(section)
+    return merged
+
+
+def parse_long_video(text, duration, min_section=8.0):
+    """Validar el plan del vídeo largo: tramos en orden y sin solapes."""
+    try:
+        data = json.loads(text)
+        raw_sections = data["sections"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise ClipJudgeError(f"Respuesta de la IA no válida: {text[:200]}") from error
+
+    merged = clean_sections(raw_sections, duration, min_section)
+
+    if not merged:
+        raise ClipJudgeError("La IA no eligió ningún tramo para el vídeo.")
+
+    if not merged[0]["chapter"]:
+        merged[0]["chapter"] = "Empieza el directo"
+
+    return {
+        "title": " ".join(str(data.get("title") or "").split())[:100],
+        "description": str(data.get("description") or "").strip(),
+        "tags": clean_tags(data.get("tags")),
+        "thumbnail_text": " ".join(
+            str(data.get("thumbnail_text") or "").split()
+        ).upper()[:40],
+        "game": " ".join(str(data.get("game") or "").split())[:40],
+        "thumbnail_scene": " ".join(
+            str(data.get("thumbnail_scene") or "").split()
+        )[:600],
+        "summary": str(data.get("summary") or "").strip(),
+        "thumbnail_prompt": str(data.get("thumbnail_prompt") or "").strip(),
+        "mood": clean_mood(data.get("mood")),
+        "sections": merged,
+    }
+
+
+EXTEND_PROMPT = """Eres editor de vídeos de YouTube. Estás montando un \
+vídeo con lo más destacado de un directo de {duration}. Ya elegiste \
+estos tramos (segundos del directo), que suman solo {current} minutos:
+{chosen}
+
+El vídeo debe durar entre {min_target} y {target} minutos. Añade tramos \
+NUEVOS de la transcripción que sumen unos {missing} minutos más: los \
+mejores momentos que quedan (humor, reacciones, jugadas, fallos, \
+tensión, historias), cada uno de 20 s a 4 min, empezando y terminando \
+en frases completas y SIN solaparse con los ya elegidos. Para cada uno: \
+start, end, score 0-100 y chapter (nombre corto si empieza una parte \
+nueva del vídeo, o "").
+
+Transcripción:
+{lines}
+"""
+
+EXTEND_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {"sections": LONG_VIDEO_SCHEMA["properties"]["sections"]},
+    "required": ["sections"],
+}
+
+
+def sections_minutes(sections):
+    return sum(s["end"] - s["start"] for s in sections) / 60
+
+
+def build_extend_prompt(transcript, duration, sections, target_minutes,
+                        max_chars=600000):
+    target = max(1, int(target_minutes))
+    current = sections_minutes(sections)
+    chosen = "\n".join(
+        f"- {s['start']:.0f}-{s['end']:.0f} ({s['chapter'] or 'sigue'})"
+        for s in sections
+    )
+    return EXTEND_PROMPT.format(
+        duration=_clock(duration),
+        current=round(current, 1),
+        chosen=chosen,
+        min_target=max(1, round(target * 0.75)),
+        target=target,
+        missing=max(1, round(target * 0.9 - current)),
+        lines=format_transcript(transcript, max_chars=max_chars) or "(sin voz)",
+    )
 
 
 class GeminiClipJudge:
@@ -317,6 +612,62 @@ class GeminiClipJudge:
         }
         response = self._generate(body)
         return parse_moments(self._response_text(response), duration, max_moments)
+
+    def plan_long_video(self, transcript, duration, target_minutes=40,
+                        context=""):
+        """Elegir los tramos, capítulos, título y textos del vídeo largo."""
+        prompt = build_long_video_prompt(
+            transcript, duration, target_minutes, context
+        )
+        body = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0.4,
+                "responseMimeType": "application/json",
+                "responseSchema": LONG_VIDEO_SCHEMA,
+            },
+        }
+        response = self._generate(body)
+        plan = parse_long_video(self._response_text(response), duration)
+
+        # Si se quedó corto y el directo da para más, pedir más tramos
+        # (pasa sobre todo con los modelos «lite» de respaldo).
+        enough = 0.75 * target_minutes
+        possible = duration / 60 * 0.6
+        for _ in range(2):
+            current = sections_minutes(plan["sections"])
+            if current >= enough or current >= possible:
+                break
+            log.info("Guion corto (%.1f min de %d): pidiendo más tramos",
+                     current, target_minutes)
+            try:
+                extra = self._extend(transcript, duration, plan["sections"],
+                                     target_minutes)
+            except ClipJudgeError as error:
+                log.warning("No se pudieron añadir tramos: %s", error)
+                break
+            merged = clean_sections(plan["sections"] + extra, duration)
+            if sections_minutes(merged) <= current + 0.5:
+                break
+            plan["sections"] = merged
+        return plan
+
+    def _extend(self, transcript, duration, sections, target_minutes):
+        prompt = build_extend_prompt(transcript, duration, sections, target_minutes)
+        body = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": 0.4,
+                "responseMimeType": "application/json",
+                "responseSchema": EXTEND_SCHEMA,
+            },
+        }
+        response = self._generate(body)
+        try:
+            raw = json.loads(self._response_text(response))["sections"]
+        except (ValueError, KeyError, TypeError) as error:
+            raise ClipJudgeError("Respuesta de la IA no válida") from error
+        return clean_sections(raw, duration)
 
     def test(self):
         """Comprobar la clave con una petición mínima. Devuelve el modelo."""

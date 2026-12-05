@@ -38,7 +38,7 @@ def cut_segment(source, output, start, duration, use_gpu=True):
             "-ss", f"{float(start):.3f}",
             "-i", str(source),
             "-t", f"{float(duration):.3f}",
-            "-map", "0:v:0", "-map", "0:a?",
+            "-map", "0:v:0", "-map", "0:a:0?",
             *video_args,
             "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k",

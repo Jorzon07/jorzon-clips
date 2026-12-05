@@ -7,6 +7,8 @@ VOD_PENDING = "pendiente"
 VOD_RUNNING = "analizando"
 VOD_DONE = "hecho"
 VOD_ERROR = "error"
+# Pausado por ti: no se retoma solo, solo al pulsar «Continuar».
+VOD_PAUSED = "pausado"
 
 
 class VodRepository:
@@ -56,3 +58,27 @@ class VodRepository:
                 (recording_path,),
             ).fetchone()
         return row["started_at"] if row else 0.0
+
+    def get_paused(self):
+        with get_connection() as connection:
+            rows = connection.execute("""
+                SELECT recording_path, started_at FROM vod_analyses
+                WHERE status = ? ORDER BY id
+            """, (VOD_PAUSED,)).fetchall()
+        return [(row["recording_path"], row["started_at"]) for row in rows]
+
+    def pause_unfinished(self):
+        """Marcar como pausados los que estaban en cola o en marcha."""
+        with get_connection() as connection:
+            connection.execute("""
+                UPDATE vod_analyses SET status = ?
+                WHERE status IN (?, ?)
+            """, (VOD_PAUSED, VOD_PENDING, VOD_RUNNING))
+
+    def get_status(self, recording_path):
+        with get_connection() as connection:
+            row = connection.execute(
+                "SELECT status FROM vod_analyses WHERE recording_path = ?",
+                (recording_path,),
+            ).fetchone()
+        return row["status"] if row else None

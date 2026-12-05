@@ -71,15 +71,19 @@ class LiveObsMixin:
 
         # Retomar los análisis que quedaron a medias y reintentar
         # una vez los que fallaron (por ejemplo, por un error ya corregido).
-        for clip in self.auto_clip_repository.get_unfinished():
-            self.enqueue_analysis(clip)
+        # Si pausaste la cola, esperan a que pulses «Continuar».
+        clips_paused = self.clips_paused()
+        if not clips_paused:
+            for clip in self.auto_clip_repository.get_unfinished():
+                self.enqueue_analysis(clip, reuse_transcript=True)
 
         for clip in self.auto_clips:
             if clip.status == STATUS_ERROR and Path(clip.recording_path).is_file():
                 clip.status = STATUS_PENDING
                 clip.error = ""
                 self.auto_clip_repository.update(clip)
-                self.enqueue_analysis(clip)
+                if not clips_paused:
+                    self.enqueue_analysis(clip)
 
         self.refresh_auto_clips()
 
@@ -131,6 +135,7 @@ class LiveObsMixin:
             return
 
         self.settings = settings
+        self.apply_music_settings_to_editor(settings)
         self.obs_controller.configure_auto(settings)
         self.auto_clips_page.set_delete_mode(settings.delete_discarded)
         self.home_page.set_delete_mode(settings.delete_discarded)
@@ -306,7 +311,13 @@ class LiveObsMixin:
 
         if self.settings.vod_analysis_enabled:
             # El análisis del directo completo importa la grabación solo.
+            # Si también hay vídeo de YouTube, se encola al terminar
+            # (para reutilizar la transcripción).
             self.start_vod_analysis(path, started_at)
+            return
+
+        if self.settings.youtube_auto:
+            self.start_long_video(path)
             return
 
         if not self.settings.auto_import_recordings:

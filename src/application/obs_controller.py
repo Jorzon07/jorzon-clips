@@ -488,6 +488,7 @@ class ObsController(QObject):
             "audio_score": highlight.score,
             "input_name": highlight.input_name,
             "is_mic": highlight.is_mic,
+            "role": highlight.role,
             "peak_excess_db": highlight.peak_excess_db,
         }
 
