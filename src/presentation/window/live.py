@@ -71,15 +71,19 @@ class LiveObsMixin:
 
         # Retomar los análisis que quedaron a medias y reintentar
         # una vez los que fallaron (por ejemplo, por un error ya corregido).
-        for clip in self.auto_clip_repository.get_unfinished():
-            self.enqueue_analysis(clip)
+        # Si pausaste la cola, esperan a que pulses «Continuar».
+        clips_paused = self.clips_paused()
+        if not clips_paused:
+            for clip in self.auto_clip_repository.get_unfinished():
+                self.enqueue_analysis(clip, reuse_transcript=True)
 
         for clip in self.auto_clips:
             if clip.status == STATUS_ERROR and Path(clip.recording_path).is_file():
                 clip.status = STATUS_PENDING
                 clip.error = ""
                 self.auto_clip_repository.update(clip)
-                self.enqueue_analysis(clip)
+                if not clips_paused:
+                    self.enqueue_analysis(clip)
 
         self.refresh_auto_clips()
 

@@ -17,6 +17,7 @@ from src.presentation.dialogs.subtitle_editor import SubtitleEditorDialog
 from src.infrastructure.database.vod_repository import (
     VOD_DONE,
     VOD_ERROR,
+    VOD_PAUSED,
     VOD_RUNNING,
 )
 from src.domain.models.auto_clip import (
@@ -142,6 +143,11 @@ class AutoClipsMixin:
             return
 
         settings = self.settings
+        # Para continuar igual si pausas la cola.
+        self._analysis_args[clip.id] = {
+            "force_export": force_export, "reuse_transcript": reuse_transcript,
+            "verdict": verdict, "preset": preset, "chunks": chunks,
+        }
 
         job = {
             "clip_id": clip.id,
@@ -217,6 +223,7 @@ class AutoClipsMixin:
 
         clip.status = STATUS_ANALYZING
         self.auto_clip_repository.update(clip)
+        self.clip_queue_eta.start_item()
         self.refresh_auto_clips()
 
     def on_analysis_finished(self, clip_id, result):
@@ -225,6 +232,8 @@ class AutoClipsMixin:
         if clip is None:
             return
 
+        self.clip_queue_eta.finish_item()
+        self._analysis_args.pop(clip_id, None)
         # Si pediste el Short a mano, el clip cuenta como bueno.
         keep = result["keep"] or (result.get("forced") and result.get("short_path"))
         clip.status = STATUS_KEPT if keep else STATUS_DISCARDED
@@ -302,6 +311,7 @@ class AutoClipsMixin:
         clip.status = STATUS_ERROR
         clip.error = error
         self.auto_clip_repository.update(clip)
+        self.clip_queue_eta.finish_item()
 
         self.show_obs_message(
             f"No se pudo analizar un clip con Whisper: {error}", 10000
@@ -314,7 +324,9 @@ class AutoClipsMixin:
             if clip.status in (STATUS_PENDING, STATUS_ANALYZING)
         )
 
-        if analyzing:
+        if analyzing and self.analysis_worker.is_paused():
+            text = f"Cola de clips en pausa: {analyzing} clip(s) esperando."
+        elif analyzing:
             text = f"Analizando con Whisper: {analyzing} clip(s) en cola."
         else:
             text = "Todos los clips están analizados."
@@ -324,6 +336,7 @@ class AutoClipsMixin:
             text += f" Whisper usa la {device}."
 
         self.auto_clips_page.set_queue_status(text)
+        self.update_clip_queue_progress()
 
     def refresh_auto_clips(self):
         self.auto_clips = self.auto_clip_repository.get_all()
@@ -505,12 +518,32 @@ class AutoClipsMixin:
         })
 
         text = f"Directo en cola para analizar: {recording.name}"
+        if self.vod_worker.is_paused():
+            text += " (en pausa: pulsa «Continuar»)"
+        elif self.auto_clips_page.vod_progress.state() != "running":
+            self.auto_clips_page.vod_progress.start(f"{recording.name}: en cola")
         self.auto_clips_page.set_vod_status(text)
         if not quiet:
             self.show_obs_message(text, 8000)
 
-    def on_vod_progress(self, path, text):
-        self.auto_clips_page.set_vod_status(f"{Path(path).name}: {text}")
+    def on_vod_progress(self, path, text, fraction=0.0):
+        page = self.auto_clips_page
+        # El detalle va en la barra de progreso.
+        page.set_vod_status("")
+        if page.vod_progress.state() == "pausing":
+            return
+        page.vod_progress.set_progress(fraction, f"{Path(path).name}: {text}")
+
+    def _vod_job_ended(self):
+        """Tras terminar (o fallar) un análisis: ocultar la barra o
+        mostrar los que quedan en pausa."""
+        if self.vod_repository.get_paused():
+            self._show_vod_paused()
+        else:
+            if self.vod_worker.is_paused() and not self.vod_worker.current():
+                self.vod_worker.resume()
+            self.auto_clips_page.vod_progress.finish()
+        self.update_work_eta()
 
     def on_vod_finished(self, path, result):
         moments = result.get("moments", [])
@@ -549,6 +582,7 @@ class AutoClipsMixin:
             created += 1
 
         self.vod_repository.set_status(path, VOD_DONE, moments=created)
+        self._vod_job_ended()
         log.info("Directo analizado: %s, %d clips", Path(path).name, created)
 
         deleted = ""
@@ -583,6 +617,7 @@ class AutoClipsMixin:
 
     def on_vod_failed(self, path, error):
         self.vod_repository.set_status(path, VOD_ERROR, error=error)
+        self._vod_job_ended()
         # El vídeo de YouTube no depende de los Shorts: intentarlo igual.
         if self.settings.youtube_auto and not self.youtube_done(path) \
                 and not self.youtube_in_progress(path):
@@ -604,6 +639,14 @@ class AutoClipsMixin:
             )
             return
         path = item.data(Qt.ItemDataRole.UserRole)
+        if self.vod_repository.get_status(path) == VOD_PAUSED:
+            QMessageBox.information(
+                self, "Analizar directo",
+                "El análisis de esta grabación está en pausa: pulsa "
+                "«Continuar» en Clips automáticos."
+            )
+            self.navigate(PAGE_AUTO)
+            return
         if self.settings.vod_delete_after:
             answer = QMessageBox.question(
                 self, "Analizar directo",

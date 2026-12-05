@@ -50,6 +50,8 @@ class ClipAnalysisWorker(QObject):
     started_clip = Signal(int)
     finished_clip = Signal(int, dict)
     failed_clip = Signal(int, str)
+    # El clip se dejó a medias por una pausa: vuelve a la cola.
+    paused_clip = Signal(int)
 
     def __init__(self, transcriber_factory, parent=None):
         super().__init__(parent)
@@ -62,6 +64,8 @@ class ClipAnalysisWorker(QObject):
 
         self._jobs = queue.Queue()
         self._stopping = threading.Event()
+        self._pausing = threading.Event()
+        self._current = None
 
         # Hilo de fondo (daemon): si cierras la app a mitad de una
         # transcripción no hay que esperar a que termine; el clip
@@ -96,6 +100,37 @@ class ClipAnalysisWorker(QObject):
     def pending(self):
         return self._jobs.qsize()
 
+    def pause(self):
+        """Pausar la cola: el clip actual se deja en el siguiente punto
+        seguro y los que esperaban salen de la cola. Devuelve sus ids."""
+        self._pausing.set()
+        dropped = []
+        while True:
+            try:
+                job = self._jobs.get_nowait()
+            except queue.Empty:
+                break
+            if job is None:
+                self._jobs.put(None)
+                break
+            dropped.append(job["clip_id"])
+        return dropped
+
+    def resume(self):
+        self._pausing.clear()
+
+    def is_paused(self):
+        return self._pausing.is_set()
+
+    def current_clip(self):
+        return self._current
+
+    def _paused_now(self, clip_id):
+        if self._pausing.is_set() and not self.isInterruptionRequested():
+            self.paused_clip.emit(clip_id)
+            return True
+        return False
+
     def run(self):
         while not self.isInterruptionRequested():
             job = self._jobs.get()
@@ -104,123 +139,134 @@ class ClipAnalysisWorker(QObject):
                 break
 
             clip_id = job["clip_id"]
-            self.started_clip.emit(clip_id)
-
-            transcriber = None
-
-            try:
-                if job.get("transcript") is not None:
-                    # Ya transcrito antes: solo volver a exportar.
-                    transcript = job["transcript"]
-                else:
-                    transcriber = self._get_transcriber(
-                        job["model"], job["language"]
-                    )
-                    transcript = transcriber.transcribe(job["path"])
-
-                analysis = analyze_clip(
-                    transcript,
-                    duration=job["duration"],
-                    trigger_start=job["trigger_start"],
-                    trigger_end=job["trigger_end"],
-                    audio_score=job["audio_score"],
-                    is_mic=job["is_mic"],
-                    seconds_before=job["seconds_before"],
-                    seconds_after=job["seconds_after"],
-                    keep_score=job["keep_score"],
-                )
-
-            except Exception as error:
-                log.exception("Error analizando el clip %s", clip_id)
-                if not self.isInterruptionRequested():
-                    self.failed_clip.emit(clip_id, str(error) or type(error).__name__)
+            if self._paused_now(clip_id):
                 continue
 
-            if self.isInterruptionRequested():
-                break
+            self._current = clip_id
+            try:
+                self._process(job)
+            finally:
+                self._current = None
 
-            judge_error = ""
-            if job.get("preset"):
-                # Rehacer el Short: se conserva la nota, el recorte y los
-                # textos que ya tenía (sin volver a gastar Gemini).
-                analysis = ClipAnalysis(
-                    transcript=analysis.transcript, **job["preset"]
+    def _process(self, job):
+        clip_id = job["clip_id"]
+        self.started_clip.emit(clip_id)
+
+        transcriber = None
+
+        try:
+            if job.get("transcript") is not None:
+                # Ya transcrito antes: solo volver a exportar.
+                transcript = job["transcript"]
+            else:
+                transcriber = self._get_transcriber(
+                    job["model"], job["language"]
                 )
-            elif job.get("verdict"):
-                # Ya juzgado por Gemini (momento del directo completo).
-                analysis = apply_verdict(
-                    analysis, job["verdict"], transcript, job["duration"],
-                    keep_score=job.get("verdict_keep_score", 0),
-                )
-            elif job.get("judge"):
-                try:
-                    analysis = self._judge(job, transcript, analysis)
-                except Exception as error:
-                    # Sin IA (sin conexión, límite gratuito…): se quedan
-                    # las reglas y se avisa en los motivos.
-                    log.warning("Juez de IA no disponible para el clip %s: %s", clip_id, error)
-                    judge_error = str(error) or type(error).__name__
-                    analysis.reasons.append(f"sin IA: {judge_error}")
+                transcript = transcriber.transcribe(job["path"])
 
-            if self.isInterruptionRequested():
-                break
+            analysis = analyze_clip(
+                transcript,
+                duration=job["duration"],
+                trigger_start=job["trigger_start"],
+                trigger_end=job["trigger_end"],
+                audio_score=job["audio_score"],
+                is_mic=job["is_mic"],
+                seconds_before=job["seconds_before"],
+                seconds_after=job["seconds_after"],
+                keep_score=job["keep_score"],
+            )
 
-            result = asdict(analysis)
-            result["judge_error"] = judge_error
-            result["device"] = getattr(transcriber, "device", None) or ""
-            result["words"] = [
-                word
-                for segment in transcript.get("segments", [])
-                for word in segment.get("words", [])
-            ]
-            result["transcript_data"] = transcript
-            result["short_path"] = ""
-            result["export_error"] = ""
-
-            export = job.get("export")
-            result["forced"] = bool(export and export.get("force"))
-
-            if export and (analysis.keep or export.get("force")):
-                start = export.get("start", analysis.suggested_start)
-                end = export.get("end", analysis.suggested_end)
-                output = self._output_path(export, analysis.title)
-
-                try:
-                    path = render_short(
-                        source=job["path"],
-                        output=output,
-                        start=start,
-                        end=end,
-                        input_size=export["input_size"],
-                        layout=export["layout"],
-                        camera_rect=export.get("camera_rect"),
-                        words=result["words"],
-                        subtitles=export.get("subtitles", True),
-                        use_gpu=export.get("use_gpu", True),
-                        chunks=export.get("chunks"),
-                        karaoke=export.get("karaoke", True),
-                        music=_music_options(
-                            export.get("music"), analysis.mood
-                        ),
-                    )
-                    result["short_path"] = str(path)
-                    # Texto para copiar y pegar al publicar.
-                    text = publish_text(
-                        analysis.title, analysis.description, analysis.hashtags
-                    )
-                    music = music_text(analysis.music)
-                    if music:
-                        text = f"{text}\n\n---\n{music}" if text else music
-                    if text:
-                        Path(path).with_suffix(".txt").write_text(
-                            text + "\n", encoding="utf-8"
-                        )
-                except Exception as error:
-                    log.exception("Error exportando el Short del clip %s", clip_id)
-                    result["export_error"] = str(error)
-
+        except Exception as error:
+            log.exception("Error analizando el clip %s", clip_id)
             if not self.isInterruptionRequested():
-                self.finished_clip.emit(clip_id, result)
+                self.failed_clip.emit(clip_id, str(error) or type(error).__name__)
+            return
+
+        if self.isInterruptionRequested() or self._paused_now(clip_id):
+            return
+
+        judge_error = ""
+        if job.get("preset"):
+            # Rehacer el Short: se conserva la nota, el recorte y los
+            # textos que ya tenía (sin volver a gastar Gemini).
+            analysis = ClipAnalysis(
+                transcript=analysis.transcript, **job["preset"]
+            )
+        elif job.get("verdict"):
+            # Ya juzgado por Gemini (momento del directo completo).
+            analysis = apply_verdict(
+                analysis, job["verdict"], transcript, job["duration"],
+                keep_score=job.get("verdict_keep_score", 0),
+            )
+        elif job.get("judge"):
+            try:
+                analysis = self._judge(job, transcript, analysis)
+            except Exception as error:
+                # Sin IA (sin conexión, límite gratuito…): se quedan
+                # las reglas y se avisa en los motivos.
+                log.warning("Juez de IA no disponible para el clip %s: %s", clip_id, error)
+                judge_error = str(error) or type(error).__name__
+                analysis.reasons.append(f"sin IA: {judge_error}")
+
+        if self.isInterruptionRequested() or self._paused_now(clip_id):
+            return
+
+        result = asdict(analysis)
+        result["judge_error"] = judge_error
+        result["device"] = getattr(transcriber, "device", None) or ""
+        result["words"] = [
+            word
+            for segment in transcript.get("segments", [])
+            for word in segment.get("words", [])
+        ]
+        result["transcript_data"] = transcript
+        result["short_path"] = ""
+        result["export_error"] = ""
+
+        export = job.get("export")
+        result["forced"] = bool(export and export.get("force"))
+
+        if export and (analysis.keep or export.get("force")):
+            start = export.get("start", analysis.suggested_start)
+            end = export.get("end", analysis.suggested_end)
+            output = self._output_path(export, analysis.title)
+
+            try:
+                path = render_short(
+                    source=job["path"],
+                    output=output,
+                    start=start,
+                    end=end,
+                    input_size=export["input_size"],
+                    layout=export["layout"],
+                    camera_rect=export.get("camera_rect"),
+                    words=result["words"],
+                    subtitles=export.get("subtitles", True),
+                    use_gpu=export.get("use_gpu", True),
+                    chunks=export.get("chunks"),
+                    karaoke=export.get("karaoke", True),
+                    music=_music_options(
+                        export.get("music"), analysis.mood
+                    ),
+                )
+                result["short_path"] = str(path)
+                # Texto para copiar y pegar al publicar.
+                text = publish_text(
+                    analysis.title, analysis.description, analysis.hashtags
+                )
+                music = music_text(analysis.music)
+                if music:
+                    text = f"{text}\n\n---\n{music}" if text else music
+                if text:
+                    Path(path).with_suffix(".txt").write_text(
+                        text + "\n", encoding="utf-8"
+                    )
+            except Exception as error:
+                log.exception("Error exportando el Short del clip %s", clip_id)
+                result["export_error"] = str(error)
+
+        if not self.isInterruptionRequested():
+            self.finished_clip.emit(clip_id, result)
 
     @staticmethod
     def _output_path(export, title):

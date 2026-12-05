@@ -46,6 +46,7 @@ from src.presentation.window.library import LibraryMixin
 from src.presentation.window.live import LiveObsMixin
 from src.presentation.window.style import STYLE
 from src.presentation.window.youtube import YoutubeMixin
+from src.presentation.window.jobs import JobsMixin
 from src.presentation.widgets.backdrop import Backdrop
 from src.presentation.window.constants import (
     APP_NAME,
@@ -67,6 +68,7 @@ class JorzonClips(
     LiveObsMixin,
     AutoClipsMixin,
     YoutubeMixin,
+    JobsMixin,
     WindowGeometryMixin,
     QMainWindow,
 ):
@@ -136,8 +138,12 @@ class JorzonClips(
         self.active_video_fps = 30.0
 
         self.setup_ui()
+        self.setup_jobs()
+        # Lo que pausaste sigue en pausa (antes de retomar nada).
+        self.restore_paused_jobs()
         self.setup_obs()
         self.setup_youtube()
+        self.update_work_eta()
 
     def setup_ui(self):
 

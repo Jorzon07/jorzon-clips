@@ -7,6 +7,8 @@ YT_PENDING = "pendiente"
 YT_RUNNING = "creando"
 YT_DONE = "hecho"
 YT_ERROR = "error"
+# Pausado por ti: no se retoma solo, solo al pulsar «Continuar».
+YT_PAUSED = "pausado"
 
 
 class YoutubeRepository:
@@ -73,3 +75,27 @@ class YoutubeRepository:
                 ORDER BY id DESC LIMIT 1
             """, (YT_DONE,)).fetchone()
         return dict(row) if row else None
+
+    def get_paused(self):
+        with get_connection() as connection:
+            rows = connection.execute("""
+                SELECT recording_path, delete_after FROM youtube_videos
+                WHERE status = ? ORDER BY id
+            """, (YT_PAUSED,)).fetchall()
+        return [(row["recording_path"], bool(row["delete_after"])) for row in rows]
+
+    def pause_unfinished(self):
+        """Marcar como pausados los que estaban en cola o en marcha."""
+        with get_connection() as connection:
+            connection.execute("""
+                UPDATE youtube_videos SET status = ?
+                WHERE status IN (?, ?)
+            """, (YT_PAUSED, YT_PENDING, YT_RUNNING))
+
+    def get_status(self, recording_path):
+        with get_connection() as connection:
+            row = connection.execute(
+                "SELECT status FROM youtube_videos WHERE recording_path = ?",
+                (recording_path,),
+            ).fetchone()
+        return row["status"] if row else None

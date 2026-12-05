@@ -47,10 +47,37 @@ def save_transcript(media_path, model, language, transcript):
 
 
 def delete_transcript(media_path, model, language):
+    for suffix in (".json", ".partial.json"):
+        try:
+            (CACHE_DIR / f"{_key(media_path, model, language)}{suffix}").unlink()
+        except OSError:
+            pass
+
+
+def _partial_path(media_path, model, language):
+    return CACHE_DIR / f"{_key(media_path, model, language)}.partial.json"
+
+
+def load_partial(media_path, model, language):
+    """Transcripción a medias (al pausar o cerrar la app), o None."""
     try:
-        (CACHE_DIR / f"{_key(media_path, model, language)}.json").unlink()
-    except OSError:
-        pass
+        data = json.loads(
+            _partial_path(media_path, model, language).read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and data.get("offset") else None
+
+
+def save_partial(media_path, model, language, state):
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        path = _partial_path(media_path, model, language)
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        temp.replace(path)
+    except OSError as error:
+        log.warning("No se pudo guardar la transcripción a medias: %s", error)
 
 
 def get_or_transcribe(transcriber, media_path, duration, model, language,
@@ -62,8 +89,20 @@ def get_or_transcribe(transcriber, media_path, duration, model, language,
         if progress:
             progress(1.0)
         return cached
+    partial = load_partial(media_path, model, language)
+    if partial:
+        log.info(
+            "Transcripción retomada en el minuto %d: %s",
+            int(partial["offset"] // 60), Path(media_path).name,
+        )
     transcript = transcriber.transcribe_long(
-        media_path, duration, progress=progress, should_stop=should_stop
+        media_path, duration, progress=progress, should_stop=should_stop,
+        resume=partial,
+        checkpoint=lambda state: save_partial(media_path, model, language, state),
     )
     save_transcript(media_path, model, language, transcript)
+    try:
+        _partial_path(media_path, model, language).unlink()
+    except OSError:
+        pass
     return transcript

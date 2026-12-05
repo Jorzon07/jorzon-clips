@@ -17,6 +17,7 @@ from src.infrastructure.media.thumbnail_maker import reference_image
 from src.infrastructure.database.youtube_repository import (
     YT_DONE,
     YT_ERROR,
+    YT_PAUSED,
     YT_PENDING,
     YT_RUNNING,
 )
@@ -42,7 +43,7 @@ class YoutubeMixin:
 
     def youtube_in_progress(self, path):
         row = self.youtube_repository.get(path)
-        return bool(row) and row["status"] in (YT_PENDING, YT_RUNNING)
+        return bool(row) and row["status"] in (YT_PENDING, YT_RUNNING, YT_PAUSED)
 
     def youtube_done(self, path):
         row = self.youtube_repository.get(path)
@@ -106,6 +107,10 @@ class YoutubeMixin:
         })
 
         text = f"Vídeo para YouTube en cola: {recording.name}"
+        if self.youtube_worker.is_paused():
+            text += " (en pausa: pulsa «Continuar»)"
+        elif self.youtube_progress.state() != "running":
+            self.youtube_progress.start(f"{recording.name}: en cola")
         self.set_youtube_status(text)
         if not quiet:
             self.show_obs_message(text, 8000)
@@ -121,8 +126,11 @@ class YoutubeMixin:
             return
         path = item.data(Qt.ItemDataRole.UserRole)
         if self.youtube_in_progress(path):
+            paused = self.youtube_repository.get_status(path) == YT_PAUSED
             QMessageBox.information(
                 self, "Vídeo para YouTube",
+                "El vídeo de esta grabación está en pausa: pulsa "
+                "«Continuar» en la barra de progreso." if paused else
                 "Ya se está creando el vídeo de esta grabación."
             )
             return
@@ -144,8 +152,23 @@ class YoutubeMixin:
         self.youtube_status_label.setText(f"▶ {text}" if text else "")
         self.youtube_status_label.setVisible(bool(text))
 
-    def on_youtube_progress(self, path, text):
-        self.set_youtube_status(f"{Path(path).name}: {text}")
+    def on_youtube_progress(self, path, text, fraction=0.0):
+        # El detalle va en la barra de progreso.
+        self.set_youtube_status("")
+        if self.youtube_progress.state() == "pausing":
+            return
+        self.youtube_progress.set_progress(fraction, f"{Path(path).name}: {text}")
+
+    def _youtube_job_ended(self):
+        """Tras terminar (o fallar) un vídeo: ocultar la barra o mostrar
+        los que quedan en pausa."""
+        if self.youtube_repository.get_paused():
+            self._show_youtube_paused()
+        else:
+            if self.youtube_worker.is_paused() and not self.youtube_worker.current():
+                self.youtube_worker.resume()
+            self.youtube_progress.finish()
+        self.update_work_eta()
 
     def on_youtube_finished(self, path, result):
         row = self.youtube_repository.get(path) or {}
@@ -169,6 +192,7 @@ class YoutubeMixin:
         elif result.get("ai_thumbnail_error"):
             extra = f" (La portada con IA falló: {result['ai_thumbnail_error'][:120]})"
         text = f"Vídeo para YouTube listo: «{result['title']}».{extra}{deleted}"
+        self._youtube_job_ended()
         self.set_youtube_status(text)
         self.show_obs_message(text, 12000)
         self._update_youtube_result_button()
@@ -180,6 +204,7 @@ class YoutubeMixin:
             f"{error[:200]}. La grabación no se ha borrado; puedes "
             "reintentarlo desde Grabaciones."
         )
+        self._youtube_job_ended()
         self.set_youtube_status(text)
         self.show_obs_message(text, 15000)
 

@@ -239,7 +239,8 @@ def test_transcript_cache_reuses(tmp_path):
     calls = []
 
     class FakeTranscriber:
-        def transcribe_long(self, path, duration, progress=None, should_stop=None):
+        def transcribe_long(self, path, duration, progress=None, should_stop=None,
+                            **_kwargs):
             calls.append(path)
             return TRANSCRIPT
 

@@ -12,6 +12,7 @@ Así el vídeo se codifica una sola vez y FFmpeg solo lee las partes del
 directo que se usan (con -ss antes de cada entrada).
 """
 
+import contextlib
 import re
 import shutil
 import subprocess
@@ -163,8 +164,13 @@ class LongVideoRenderer:
     # ------------------------------------------------------------------
 
     def render(self, source, pieces, output, words=None, subtitles=True,
-               music=None, intro=None, outro=None):
+               music=None, intro=None, outro=None, work_dir=None):
         """Crear el vídeo. Devuelve la ruta del archivo creado.
+
+        work_dir: carpeta donde dejar las partes ya codificadas. Si se
+        pausa (o se cierra la app), al volver a llamar con la misma
+        carpeta y los mismos trozos se reutilizan las partes terminadas.
+        Sin ella se usa una carpeta temporal que se borra al acabar.
 
         pieces: trozos del directo (long_video.Piece) en orden.
         words: palabras con tiempos del vídeo montado (remap_words).
@@ -199,7 +205,13 @@ class LongVideoRenderer:
         WORK_DIR.mkdir(parents=True, exist_ok=True)
         output.parent.mkdir(parents=True, exist_ok=True)
 
-        with tempfile.TemporaryDirectory(dir=WORK_DIR) as temp_name:
+        if work_dir is not None:
+            Path(work_dir).mkdir(parents=True, exist_ok=True)
+            context = contextlib.nullcontext(str(work_dir))
+        else:
+            context = tempfile.TemporaryDirectory(dir=WORK_DIR)
+
+        with context as temp_name:
             temp = Path(temp_name)
             fonts = self._copy_font(temp) if subtitles and words else None
             parts = []
@@ -298,6 +310,18 @@ class LongVideoRenderer:
         length = sum(item[2] for item in inputs)
         last_error = ""
 
+        # Parte ya hecha antes de pausar: se reutiliza tal cual.
+        marker = temp / f"{name}.done"
+        if marker.is_file() and (temp / name).is_file():
+            encoder = marker.read_text(encoding="utf-8").strip()
+            if encoder in self.encoders:
+                self.encoders = [encoder]
+                self._done += length
+                if self.progress:
+                    self.progress(min(0.99, self._done / self._total))
+                log.info("Parte %s reutilizada", name)
+                return name
+
         for encoder in list(self.encoders):
             command = [
                 self.ffmpeg, "-y", "-hide_banner", "-nostdin",
@@ -314,6 +338,7 @@ class LongVideoRenderer:
                 # El resto de partes, con el mismo códec (para unirlas).
                 self.encoders = [encoder]
                 self._done += length
+                marker.write_text(encoder, encoding="utf-8")
                 return name
             log.warning("FFmpeg falló con %s: %s", encoder, last_error)
 

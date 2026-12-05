@@ -12,16 +12,19 @@
    (carpeta «<título> - miniaturas»).
 6. Junto al vídeo se guarda un .txt con el título, la descripción (con
    los capítulos) y las etiquetas, listo para copiar en YouTube.
+
+Se puede pausar: la transcripción, el plan de Gemini, los trozos y las
+partes del vídeo ya codificadas se guardan (job_checkpoint), y al
+continuar se sigue desde ahí.
 """
 
 import json
-import queue
-import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal
-
+from src.application.job_worker import PausableJobWorker
+from src.domain.services.eta import stage_fraction
 from src.domain.services.long_video import (
+    Piece,
     chapters,
     limit_sections,
     plan_pieces,
@@ -34,6 +37,12 @@ from src.domain.services.vertical_layout import parse_rect
 from src.infrastructure.ai.clip_judge import GeminiClipJudge
 from src.infrastructure.ai.transcript_cache import get_or_transcribe
 from src.infrastructure.app_logging import get_logger
+from src.infrastructure.job_checkpoint import (
+    clear_job,
+    job_dir,
+    load_state,
+    update_state,
+)
 from src.infrastructure.media.background_music import MusicOptions, pick_track
 from src.infrastructure.media.long_video_renderer import (
     LongVideoRenderer,
@@ -53,6 +62,15 @@ from src.infrastructure.media.thumbnail_maker import (
 
 log = get_logger("youtube")
 
+JOB_KIND = "youtube"
+
+# Peso aproximado de cada paso en la barra. Si la transcripción ya estaba
+# hecha (por el análisis del directo), ese tramo se salta de golpe.
+STAGES = [
+    ("transcribe", 40), ("plan", 4), ("silences", 4),
+    ("render", 48), ("thumbnails", 4),
+]
+
 
 def publish_file_text(title, description, tags, summary="",
                       thumbnail_prompt=""):
@@ -69,30 +87,9 @@ def publish_file_text(title, description, tags, summary="",
     return text
 
 
-class LongVideoWorker(QObject):
+class LongVideoWorker(PausableJobWorker):
 
-    # (ruta del directo, texto para mostrar)
-    progress = Signal(str, str)
-    # (ruta del directo, resultado)
-    finished = Signal(str, dict)
-    failed = Signal(str, str)
-
-    def __init__(self, transcriber_provider, parent=None):
-        super().__init__(parent)
-        self._transcriber_provider = transcriber_provider
-        self._jobs = queue.Queue()
-        self._stopping = threading.Event()
-        self._current = None
-        self._thread = threading.Thread(
-            target=self._run, name="youtube-video", daemon=True
-        )
-
-    def start(self):
-        self._thread.start()
-
-    def stop(self):
-        self._stopping.set()
-        self._jobs.put(None)
+    thread_name = "youtube-video"
 
     def enqueue(self, job):
         """job: path, duration, model, language, api_key, gemini_model,
@@ -101,39 +98,18 @@ class LongVideoWorker(QObject):
         openai_api_key, openai_model, openai_quality, ai_thumbnail,
         image_provider, gemini_image_model, thumbnail_reference, mascot.
         target_minutes es la duración máxima."""
-        self._jobs.put(job)
+        super().enqueue(job)
 
-    def busy(self):
-        return self._current is not None or not self._jobs.empty()
+    def _log_error(self, path):
+        log.exception("Error creando el vídeo de YouTube de %s", path)
 
-    def current(self):
-        return self._current
+    def _process(self, job):
+        result = self._create(job)
+        clear_job(JOB_KIND, job["path"])
+        return result
 
-    # ------------------------------------------------------------------
-
-    def _run(self):
-        while not self._stopping.is_set():
-            job = self._jobs.get()
-            if job is None:
-                break
-
-            path = job["path"]
-            self._current = path
-            try:
-                result = self._create(job)
-            except Exception as error:
-                if self._stopping.is_set():
-                    break
-                log.exception("Error creando el vídeo de YouTube de %s", path)
-                self.failed.emit(path, str(error) or type(error).__name__)
-            else:
-                if not self._stopping.is_set():
-                    self.finished.emit(path, result)
-            finally:
-                self._current = None
-
-    def _say(self, path, text):
-        self.progress.emit(path, text)
+    def _step(self, path, text, stage, fraction=0.0):
+        self._say(path, text, stage_fraction(STAGES, stage, fraction))
 
     def _create(self, job):
         path = job["path"]
@@ -146,54 +122,78 @@ class LongVideoWorker(QObject):
                 "los tramos del vídeo."
             )
 
-        # 1. Transcripción.
-        self._say(path, "Transcribiendo el directo (0 %)…")
+        state = load_state(JOB_KIND, path)
+        if state:
+            log.info("Continuando el vídeo de YouTube de %s", Path(path).name)
+
+        # 1. Transcripción (se guarda por trozos: al continuar no se repite).
+        self._step(path, "Transcribiendo el directo (0 %)…", "transcribe")
         transcriber = self._transcriber_provider(job["model"], job["language"])
         transcript = get_or_transcribe(
             transcriber, path, duration, job["model"], job["language"],
-            progress=lambda f: self._say(
-                path, f"Transcribiendo el directo ({f * 100:.0f} %)…"
+            progress=lambda f: self._step(
+                path, f"Transcribiendo el directo ({f * 100:.0f} %)…",
+                "transcribe", f,
             ),
-            should_stop=self._stopping.is_set,
+            should_stop=self.should_stop,
         )
+        if self.should_stop():
+            raise InterruptedError("Pausado.")
 
         # 2. Plan de Gemini.
-        self._say(path, "Gemini está montando el guion del vídeo…")
-        judge = GeminiClipJudge(job["api_key"], job.get("gemini_model"), timeout=300)
-        plan = judge.plan_long_video(
-            transcript, duration,
-            target_minutes=job.get("target_minutes", 40),
-            context=job.get("context", ""),
-        )
-        log.info(
-            "Plan de YouTube (%s): «%s», %d tramos", judge.model,
-            plan["title"], len(plan["sections"]),
-        )
+        plan = state.get("plan")
+        if plan is None:
+            self._step(path, "Gemini está montando el guion del vídeo…", "plan")
+            judge = GeminiClipJudge(job["api_key"], job.get("gemini_model"), timeout=300)
+            plan = judge.plan_long_video(
+                transcript, duration,
+                target_minutes=job.get("target_minutes", 40),
+                context=job.get("context", ""),
+            )
+            log.info(
+                "Plan de YouTube (%s): «%s», %d tramos", judge.model,
+                plan["title"], len(plan["sections"]),
+            )
 
-        # Nunca más largo que la duración máxima.
-        max_seconds = job.get("target_minutes", 40) * 60
-        sections = limit_sections(plan["sections"], max_seconds)
-        if len(sections) < len(plan["sections"]):
-            log.info("Quitados %d tramos para no pasar de %d min",
-                     len(plan["sections"]) - len(sections), max_seconds // 60)
-        plan["sections"] = sections
+            # Nunca más largo que la duración máxima.
+            max_seconds = job.get("target_minutes", 40) * 60
+            sections = limit_sections(plan["sections"], max_seconds)
+            if len(sections) < len(plan["sections"]):
+                log.info("Quitados %d tramos para no pasar de %d min",
+                         len(plan["sections"]) - len(sections), max_seconds // 60)
+            plan["sections"] = sections
+            state = update_state(JOB_KIND, path, plan=plan)
+        if self.should_stop():
+            raise InterruptedError("Pausado.")
 
         # 3. Tiempos muertos.
-        self._say(path, "Buscando tiempos muertos…")
-        silences = detect_silences(
-            path, plan["sections"], should_stop=self._stopping.is_set
-        )
-        pieces = plan_pieces(plan["sections"], silences, duration)
-        if not pieces:
-            raise RuntimeError("No quedó ningún tramo después de quitar los silencios.")
-        log.info(
-            "%d trozos, %.0f s (sin %d silencios)",
-            len(pieces), total_duration(pieces), len(silences),
-        )
+        if state.get("pieces") is None:
+            self._step(path, "Buscando tiempos muertos…", "silences")
+            silences = detect_silences(
+                path, plan["sections"], should_stop=self.should_stop
+            )
+            pieces = plan_pieces(plan["sections"], silences, duration)
+            if not pieces:
+                raise RuntimeError("No quedó ningún tramo después de quitar los silencios.")
+            log.info(
+                "%d trozos, %.0f s (sin %d silencios)",
+                len(pieces), total_duration(pieces), len(silences),
+            )
+            state = update_state(
+                JOB_KIND, path,
+                pieces=[[p.start, p.end, p.chapter] for p in pieces],
+            )
+        else:
+            pieces = [Piece(start, end, chapter)
+                      for start, end, chapter in state["pieces"]]
 
         # 4. Montaje.
         music = None
-        track = pick_track(job.get("music_path"), mood=plan["mood"])
+        if "track" in state:
+            track = state["track"] or None
+        else:
+            track = pick_track(job.get("music_path"), mood=plan["mood"])
+            state = update_state(JOB_KIND, path, track=track or "")
         if track:
             music = MusicOptions(
                 path=track,
@@ -205,27 +205,42 @@ class LongVideoWorker(QObject):
         outro = job.get("outro") or None
         renderer = LongVideoRenderer(
             use_gpu=job.get("use_gpu", True),
-            progress=lambda f: self._say(
-                path, f"Montando el vídeo ({f * 100:.0f} %)…"
+            progress=lambda f: self._step(
+                path, f"Montando el vídeo ({f * 100:.0f} %)…", "render", f,
             ),
-            should_stop=self._stopping.is_set,
+            should_stop=self.should_stop,
         )
 
-        output_dir = Path(job["output_dir"])
-        name = safe_filename(plan["title"]) or Path(path).stem
-        output = output_dir / f"{name}.mp4"
-        number = 2
-        while output.exists():
-            output = output_dir / f"{name} ({number}).mp4"
-            number += 1
+        if state.get("output"):
+            output = Path(state["output"])
+        else:
+            output_dir = Path(job["output_dir"])
+            name = safe_filename(plan["title"]) or Path(path).stem
+            output = output_dir / f"{name}.mp4"
+            number = 2
+            while output.exists():
+                output = output_dir / f"{name} ({number}).mp4"
+                number += 1
+            state = update_state(JOB_KIND, path, output=str(output))
 
-        words = remap_words(transcript, pieces) if job.get("subtitles", True) else None
-        self._say(path, "Montando el vídeo (0 %)…")
-        renderer.render(
-            path, pieces, output, words=words,
-            subtitles=job.get("subtitles", True), music=music,
-            intro=intro, outro=outro,
-        )
+        if state.get("rendered") and output.is_file():
+            log.info("Vídeo ya montado: %s", output.name)
+        else:
+            words = (
+                remap_words(transcript, pieces)
+                if job.get("subtitles", True) else None
+            )
+            self._step(path, "Montando el vídeo (0 %)…", "render")
+            renderer.render(
+                path, pieces, output, words=words,
+                subtitles=job.get("subtitles", True), music=music,
+                intro=intro, outro=outro,
+                # Las partes hechas se guardan para poder continuar.
+                work_dir=job_dir(JOB_KIND, path) / "parts",
+            )
+            state = update_state(JOB_KIND, path, rendered=True)
+        if self.should_stop():
+            raise InterruptedError("Pausado.")
 
         # 5. Portada. Con clave de OpenAI: una ilustración nueva con el
         # estilo y la mascota de tu portada de referencia. Sin clave (o si
@@ -236,7 +251,7 @@ class LongVideoWorker(QObject):
         ai_service = ""
         make_thumbnails_too = job.get("make_thumbnails", False)
         if make_thumbnails_too and job.get("ai_thumbnail"):
-            self._say(path, "Creando la portada con IA…")
+            self._step(path, "Creando la portada con IA…", "thumbnails")
             reference = reference_image(job.get("thumbnail_reference", ""))
             try:
                 generator = build_image_generator(
@@ -262,14 +277,14 @@ class LongVideoWorker(QObject):
 
         thumbnails = []
         if make_thumbnails_too and not ai_thumbnail:
-            self._say(path, "Creando las miniaturas…")
+            self._step(path, "Creando las miniaturas…", "thumbnails", 0.5)
             try:
                 thumbnails = make_thumbnails(
                     path, plan["sections"], plan["thumbnail_text"],
                     thumbnail_folder,
                     camera_rect=parse_rect(job.get("camera_rect", "")),
                     transcript=transcript,
-                    should_stop=self._stopping.is_set,
+                    should_stop=self.should_stop,
                 )
             except InterruptedError:
                 raise

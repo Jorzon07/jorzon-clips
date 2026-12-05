@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from src.presentation.widgets.job_progress import JobProgress
 from src.infrastructure.app_logging import get_logger
 
 log = get_logger("app")
@@ -101,6 +102,9 @@ class LibraryMixin:
 
         layout.addLayout(buttons)
         layout.addLayout(youtube_row)
+        # Progreso del vídeo de YouTube, con el tiempo que falta y pausa.
+        self.youtube_progress = JobProgress("Vídeo para YouTube")
+        layout.addWidget(self.youtube_progress)
         layout.addWidget(self.library_list, 1)
 
         return page

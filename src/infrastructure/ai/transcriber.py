@@ -113,16 +113,23 @@ class Transcriber:
                 return self._run(media_path)
 
     def transcribe_long(self, media_path, duration, chunk_seconds=600,
-                        progress=None, should_stop=None):
+                        progress=None, should_stop=None, resume=None,
+                        checkpoint=None):
         """Transcribir un vídeo largo por trozos de 10 minutos.
 
         Cargar 3 horas de audio de golpe ocuparía ~700 MB de memoria.
         progress(fracción) se llama tras cada trozo.
+
+        resume: {"offset", "segments", "language"} de una transcripción
+        a medias (se sigue desde offset). checkpoint(estado) se llama
+        tras cada trozo con ese mismo formato, para poder guardarlo.
         """
-        segments = []
-        language = self.language
-        offset = 0.0
+        segments = list((resume or {}).get("segments") or [])
+        language = (resume or {}).get("language") or self.language
+        offset = float((resume or {}).get("offset") or 0.0)
         duration = float(duration)
+        if offset and progress:
+            progress(min(1.0, offset / duration))
 
         while offset < duration:
             if should_stop and should_stop():
@@ -135,13 +142,15 @@ class Transcriber:
                 with self._lock:
                     self._ensure_model()
                     try:
-                        part = self._run_audio(audio)
+                        part = self._run_audio(audio, should_stop)
+                    except InterruptedError:
+                        raise
                     except Exception:
                         if self._device != "cuda":
                             raise
                         self._model = None
                         self._load("cpu")
-                        part = self._run_audio(audio)
+                        part = self._run_audio(audio, should_stop)
 
                 language = part["language"]
                 for segment in part["segments"]:
@@ -153,6 +162,11 @@ class Transcriber:
                     segments.append(segment)
 
             offset += length
+            if checkpoint:
+                checkpoint({
+                    "offset": offset, "segments": segments,
+                    "language": language,
+                })
             if progress:
                 progress(min(1.0, offset / duration))
 
@@ -161,7 +175,7 @@ class Transcriber:
     def _run(self, media_path):
         return self._run_audio(load_audio(media_path))
 
-    def _run_audio(self, audio):
+    def _run_audio(self, audio, should_stop=None):
         segments, info = self._model.transcribe(
             audio,
             language=self.language,
@@ -175,6 +189,10 @@ class Transcriber:
         result = []
 
         for segment in segments:
+            # Whisper va decodificando según se leen los segmentos:
+            # así una pausa no espera a que acabe el trozo entero.
+            if should_stop and should_stop():
+                raise InterruptedError("Pausado.")
             words = [
                 {
                     "word": word.word.strip(),

@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtMultimediaWidgets import QVideoWidget
+from src.domain.services.eta import EtaEstimator, format_eta
 from src.application.clip_export_worker import ClipExportWorker
 from src.presentation.widgets.timeline_widget import TimelineWidget
 from src.presentation.widgets.format_icons import format_icon
@@ -704,9 +705,9 @@ class EditorMixin:
             music=music,
         )
 
-        self.export_worker.progress.connect(
-            self.export_progress.setValue
-        )
+        self.export_eta = EtaEstimator(min_span=5.0)
+        self.export_progress.setFormat("Exportación: %p%")
+        self.export_worker.progress.connect(self.on_clip_export_progress)
 
         self.export_worker.completed.connect(
             self.on_clip_export_completed
@@ -769,6 +770,16 @@ class EditorMixin:
             )
 
             self.export_worker.cancel()
+
+    def on_clip_export_progress(self, value):
+        """Porcentaje de la exportación y tiempo que falta."""
+        self.export_progress.setValue(value)
+        self.export_eta.update(value / 100)
+        remaining = self.export_eta.remaining()
+        text = "Exportación: %p%"
+        if remaining is not None and value < 100:
+            text += f" · {format_eta(remaining)}"
+        self.export_progress.setFormat(text)
 
     def on_clip_export_completed(self, output_path):
 
