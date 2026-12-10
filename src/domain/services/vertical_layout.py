@@ -137,7 +137,7 @@ def blurred_filter(subtitles_filter=None):
         "[0:v]split=2[bg][fg];"
         f"[bg]scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=increase,"
         f"crop={OUT_W}:{OUT_H},boxblur=20:2[blur];"
-        f"[fg]scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=decrease[front];"
+        f"[fg]scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=decrease:flags=lanczos[front];"
         "[blur][front]overlay=(W-w)/2:(H-h)/2,setsar=1"
     )
     if subtitles_filter:

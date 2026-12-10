@@ -28,6 +28,7 @@ from src.infrastructure.media.background_music import (
     music_audio_filter,
     music_input_args,
 )
+from src.infrastructure.media.encoder_settings import video_encoder_args
 from src.infrastructure.media.media_probe import (
     probe_duration,
     probe_fps,
@@ -108,7 +109,7 @@ def detect_silences(source, sections, noise_db=-40, min_silence=1.5,
 def _video_chain(index, duration, fps):
     return (
         f"[{index}:v:0]setpts=PTS-STARTPTS,fps={fps},"
-        f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=decrease,"
+        f"scale={OUT_W}:{OUT_H}:force_original_aspect_ratio=decrease:flags=lanczos,"
         f"pad={OUT_W}:{OUT_H}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,"
         f"trim=duration={duration:.3f},setpts=PTS-STARTPTS[v{index}]"
     )
@@ -286,12 +287,7 @@ class LongVideoRenderer:
         path.write_text(ass, encoding="utf-8")
 
     def _video_args(self, encoder, fps):
-        if encoder == "h264_nvenc":
-            args = ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "21",
-                    "-b:v", "0", "-profile:v", "high", "-bf", "2"]
-        else:
-            args = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-                    "-profile:v", "high", "-bf", "2"]
+        args = video_encoder_args(encoder, "final", x264_preset="faster")
         return args + ["-g", str(fps * 2), "-r", str(fps), "-pix_fmt", "yuv420p"]
 
     def _render_part(self, temp, number, inputs, fps, subtitles_filter=None):

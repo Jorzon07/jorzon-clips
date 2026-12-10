@@ -7,6 +7,7 @@ from pathlib import Path
 import imageio_ffmpeg
 
 from src.infrastructure.app_logging import get_logger
+from src.infrastructure.media.encoder_settings import video_encoder_args
 
 
 log = get_logger("cutter")
@@ -27,10 +28,9 @@ def cut_segment(source, output, start, duration, use_gpu=True):
     last_error = ""
 
     for encoder in encoders:
-        video_args = (
-            ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "18", "-b:v", "0"]
-            if encoder == "h264_nvenc"
-            else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17"]
+        # Intermedio: se vuelve a codificar al hacer el Short.
+        video_args = video_encoder_args(
+            encoder, "intermediate", x264_preset="veryfast"
         )
         command = [
             imageio_ffmpeg.get_ffmpeg_exe(),

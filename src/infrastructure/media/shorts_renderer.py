@@ -33,6 +33,7 @@ from src.infrastructure.media.background_music import (
     music_audio_filter,
     music_input_args,
 )
+from src.infrastructure.media.encoder_settings import video_encoder_args
 from src.infrastructure.media.media_probe import probe_has_audio
 from src.infrastructure.paths import DATA_DIR
 
@@ -152,11 +153,7 @@ def render_short(
         last_error = ""
 
         for encoder in encoders:
-            video_args = (
-                ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "22", "-b:v", "0"]
-                if encoder == "h264_nvenc"
-                else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21"]
-            )
+            video_args = video_encoder_args(encoder, "final", x264_preset="medium")
 
             command = [
                 imageio_ffmpeg.get_ffmpeg_exe(),

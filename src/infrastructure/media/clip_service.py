@@ -14,6 +14,7 @@ from src.infrastructure.media.background_music import (
     music_audio_filter,
     music_input_args,
 )
+from src.infrastructure.media.encoder_settings import video_encoder_args
 from src.infrastructure.media.media_probe import probe_has_audio
 from src.infrastructure.paths import DATA_DIR
 
@@ -33,14 +34,14 @@ class ClipService:
 
         if profile.mode == "horizontal":
             return (
-                f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,"
                 f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,"
                 "setsar=1"
             )
 
         if profile.mode == "vertical_crop":
             return (
-                f"scale={w}:{h}:force_original_aspect_ratio=increase,"
+                f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,"
                 f"crop={w}:{h},setsar=1"
                 + (f",{subtitles}" if subtitles else "")
             )
@@ -52,7 +53,7 @@ class ClipService:
                 "force_original_aspect_ratio=increase,"
                 f"crop={w}:{h},boxblur=20:2[blur];"
                 f"[fg]scale={w}:{h}:"
-                "force_original_aspect_ratio=decrease[front];"
+                "force_original_aspect_ratio=decrease:flags=lanczos[front];"
                 "[blur][front]overlay=(W-w)/2:(H-h)/2,"
                 "setsar=1"
                 + (f",{subtitles}" if subtitles else "")
@@ -259,12 +260,8 @@ class ClipService:
                 if progress_callback:
                     progress_callback(0)
 
-                video_settings = (
-                    ["-c:v", "h264_nvenc", "-preset", "p4",
-                     "-cq", "23", "-b:v", "0"]
-                    if encoder == "h264_nvenc"
-                    else ["-c:v", "libx264", "-preset", "veryfast",
-                          "-crf", "23", "-threads", "2"]
+                video_settings = video_encoder_args(
+                    encoder, "final", x264_preset="medium"
                 )
 
                 command = [
