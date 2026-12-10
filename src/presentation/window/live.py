@@ -17,6 +17,10 @@ from src.domain.models.marker import Marker
 from src.presentation.window.constants import (
     PAGE_EDITOR,
 )
+from src.presentation.window.youtube import (
+    YT_ANSWER_DELETE,
+    YT_ANSWER_YES,
+)
 
 log = get_logger("app")
 
@@ -310,14 +314,31 @@ class LiveObsMixin:
         self.handled_obs_paths.add(key)
 
         if self.settings.vod_analysis_enabled:
-            # El análisis del directo completo importa la grabación solo.
-            # Si también hay vídeo de YouTube, se encola al terminar
-            # (para reutilizar la transcripción).
+            # Preguntar antes de empezar nada. El análisis del directo
+            # completo importa la grabación solo; el vídeo de YouTube (o el
+            # borrado) se hace al terminar, para reutilizar la
+            # transcripción y no perder los Shorts.
+            if self.settings.youtube_auto:
+                self.youtube_decisions[key] = self.ask_youtube_for_stream(
+                    path, shorts_pending=True
+                )
             self.start_vod_analysis(path, started_at)
             return
 
         if self.settings.youtube_auto:
-            self.start_long_video(path)
+            decision = self.ask_youtube_for_stream(path)
+            if decision == YT_ANSWER_YES:
+                self.start_long_video(path)
+            elif decision == YT_ANSWER_DELETE:
+                self.delete_stream_recording(path)
+            else:
+                recording = self.import_obs_file(path)
+                if recording is not None:
+                    self.show_obs_message(
+                        f"Grabación guardada: {recording.name}. Puedes crear "
+                        "el vídeo para YouTube luego desde Grabaciones.",
+                        10000,
+                    )
             return
 
         if not self.settings.auto_import_recordings:

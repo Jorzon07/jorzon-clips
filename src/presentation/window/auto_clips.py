@@ -32,6 +32,11 @@ from src.domain.services.vertical_layout import format_rect, parse_rect
 from src.infrastructure.app_logging import get_logger
 import json
 from src.domain.services.publish import music_ideas
+from src.presentation.window.youtube import (
+    YT_ANSWER_DELETE,
+    YT_ANSWER_KEEP,
+    YT_ANSWER_YES,
+)
 from src.presentation.window.constants import (
     PAGE_AUTO,
     PAGE_EDITOR,
@@ -586,10 +591,11 @@ class AutoClipsMixin:
         log.info("Directo analizado: %s, %d clips", Path(path).name, created)
 
         deleted = ""
-        delete = self.settings.vod_delete_after and created == len(moments)
+        complete = created == len(moments)
+        delete = self.settings.vod_delete_after and complete
         youtube = ""
-        if self.settings.youtube_auto and not self.youtube_done(path) \
-                and not self.youtube_in_progress(path):
+        decision = self._youtube_decision(path)
+        if decision == YT_ANSWER_YES:
             # El vídeo de YouTube reutiliza la transcripción; la grabación
             # se borra cuando esté hecho.
             if self.start_long_video(path, quiet=True, delete_after=delete):
@@ -598,6 +604,17 @@ class AutoClipsMixin:
         elif self.youtube_in_progress(path):
             if delete:
                 self.youtube_repository.set_delete_after(path, True)
+            delete = False
+        elif decision == YT_ANSWER_DELETE:
+            # Se pidió no crear el vídeo y borrar la grabación. Solo si
+            # todos los Shorts se han sacado bien.
+            delete = complete
+            if not complete:
+                youtube = (
+                    " La grabación no se ha borrado porque algún momento "
+                    "no se pudo recortar."
+                )
+        elif decision == YT_ANSWER_KEEP:
             delete = False
 
         if delete:
@@ -618,9 +635,10 @@ class AutoClipsMixin:
     def on_vod_failed(self, path, error):
         self.vod_repository.set_status(path, VOD_ERROR, error=error)
         self._vod_job_ended()
-        # El vídeo de YouTube no depende de los Shorts: intentarlo igual.
-        if self.settings.youtube_auto and not self.youtube_done(path) \
-                and not self.youtube_in_progress(path):
+        # El vídeo de YouTube no depende de los Shorts: intentarlo igual
+        # si se pidió. Si se pidió borrar, no se borra: así se puede
+        # reintentar el análisis.
+        if self._youtube_decision(path) == YT_ANSWER_YES:
             self.start_long_video(path, quiet=True)
         text = (
             f"No se pudo analizar el directo {Path(path).name}: {error[:200]}. "
@@ -629,6 +647,20 @@ class AutoClipsMixin:
         )
         self.auto_clips_page.set_vod_status(text)
         self.show_obs_message(text, 15000)
+
+    def _youtube_decision(self, path):
+        """Qué se respondió al terminar el directo sobre el vídeo de
+        YouTube. Si no consta (p. ej. la app se cerró a medias), se
+        pregunta ahora. None si no hay nada que decidir."""
+        decision = self.youtube_decisions.pop(self._normalize_path(path), None)
+        if decision is None and self.settings.youtube_auto \
+                and not self.youtube_done(path) \
+                and not self.youtube_in_progress(path):
+            decision = self.ask_youtube_for_stream(path)
+        if decision == YT_ANSWER_YES and (
+                self.youtube_done(path) or self.youtube_in_progress(path)):
+            return None
+        return decision
 
     def analyze_selected_recording(self):
         item = self.library_list.currentItem()

@@ -331,8 +331,8 @@ class SettingsPage(QWidget):
         )
 
         self.youtube_auto_check = QCheckBox(
-            "Crear el vídeo para YouTube (con título y resumen) al "
-            "terminar el directo"
+            "Al terminar el directo, preguntar si crear el vídeo para "
+            "YouTube (si dices que no, la grabación se borra)"
         )
         self.youtube_minutes_input = QSpinBox()
         self.youtube_minutes_input.setRange(3, 60)

@@ -110,6 +110,9 @@ class JorzonClips(
         # Vídeo largo para YouTube (usa el mismo Whisper).
         self.youtube_worker = LongVideoWorker(self.get_transcriber, self)
         self.youtube_repository = YoutubeRepository()
+        # Respuesta a «¿crear el vídeo de YouTube?» de cada directo
+        # cuyo análisis de Shorts aún no ha terminado.
+        self.youtube_decisions = {}
         self.taste_repository = TasteRepository()
         self.analysis_device = ""
         # Recorte a aplicar cuando el vídeo termine de cargar.

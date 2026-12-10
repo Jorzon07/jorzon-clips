@@ -62,7 +62,7 @@ class AppSettings:
     vod_max_moments: int = 8
 
     # Vídeo largo para YouTube (16:9) con lo mejor del directo.
-    youtube_auto: bool = True                 # crearlo al terminar de grabar
+    youtube_auto: bool = True                 # preguntar al terminar de grabar
     youtube_target_minutes: int = 40          # duración máxima
 
     youtube_subtitles: bool = False

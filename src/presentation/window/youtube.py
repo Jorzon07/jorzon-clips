@@ -27,6 +27,19 @@ from src.presentation.window.constants import YOUTUBE_DIR
 
 log = get_logger("app")
 
+# Respuestas a «¿crear el vídeo de YouTube?» al terminar un directo.
+YT_ANSWER_YES = "youtube"     # crear el vídeo (como antes)
+YT_ANSWER_DELETE = "delete"   # no crearlo y borrar la grabación
+YT_ANSWER_KEEP = "keep"       # no crearlo, pero guardar la grabación
+
+
+def _size_text(path):
+    try:
+        size = Path(path).stat().st_size
+    except OSError:
+        return ""
+    return f" ({size / 1e9:.1f} GB)" if size >= 1e8 else f" ({size / 1e6:.0f} MB)"
+
 
 class YoutubeMixin:
 
@@ -115,6 +128,64 @@ class YoutubeMixin:
         if not quiet:
             self.show_obs_message(text, 8000)
         return True
+
+    def ask_youtube_for_stream(self, path, shorts_pending=False):
+        """Al terminar el directo, preguntar si se convierte en vídeo
+        para YouTube. Si no, confirmar (por segunda vez) que se borra la
+        grabación. Devuelve YT_ANSWER_YES, YT_ANSWER_DELETE o
+        YT_ANSWER_KEEP."""
+        name = Path(path).name
+        size = _size_text(path)
+        # Traer la ventana delante: la pregunta espera la respuesta.
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+        answer = QMessageBox.question(
+            self, "Vídeo para YouTube",
+            f"El directo ha terminado: {name}{size}.\n\n"
+            "¿Quieres convertir la grabación en un vídeo para YouTube?\n\n"
+            "• Sí: Gemini elige los mejores tramos y se monta un vídeo "
+            f"de como máximo {self.settings.youtube_target_minutes} minutos "
+            "con título y miniaturas.\n"
+            "• No: la grabación se borrará.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            log.info("Directo %s: crear vídeo de YouTube", name)
+            return YT_ANSWER_YES
+
+        when = (
+            "cuando terminen de sacarse los Shorts del directo"
+            if shorts_pending else "ahora"
+        )
+        confirm = QMessageBox.warning(
+            self, "Borrar la grabación",
+            f"Se borrará «{name}»{size} del disco {when}. No se podrá "
+            "recuperar.\n\n¿Borrar la grabación?\n\n"
+            "Si pulsas «No», no se crea el vídeo pero la grabación se "
+            "guarda en Grabaciones.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if confirm == QMessageBox.StandardButton.Yes:
+            log.info("Directo %s: sin vídeo de YouTube, borrar grabación", name)
+            return YT_ANSWER_DELETE
+        log.info("Directo %s: sin vídeo de YouTube, guardar grabación", name)
+        return YT_ANSWER_KEEP
+
+    def delete_stream_recording(self, path):
+        """Borrar la grabación de un directo que no se quiere convertir."""
+        key = self._normalize_path(path)
+        self._release_player_if_using([key])
+        freed = self.cleanup_service.delete_recording(key)
+        self.recordings = self.recording_service.get_all_recordings()
+        self.refresh_recordings()
+        text = f"Grabación borrada ({freed / 1e9:.1f} GB): {Path(path).name}"
+        self.show_obs_message(text, 10000)
+        return freed
 
     def create_youtube_for_selected_recording(self):
         item = self.library_list.currentItem()
