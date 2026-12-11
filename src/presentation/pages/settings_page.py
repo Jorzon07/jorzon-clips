@@ -391,7 +391,12 @@ class SettingsPage(QWidget):
             "que describe Gemini. Pollinations es gratis pero no ve tu "
             "portada (la mascota sale de su descripción); Gemini sí la ve "
             "y usa tu clave; OpenAI se paga por imagen. Si todos fallan, "
-            "se crean miniaturas de plantilla."
+            "se crean miniaturas de plantilla.\n\n"
+            "Privacidad: Pollinations es un servicio público y la "
+            "descripción de la escena (sacada de lo que dijiste en el "
+            "directo) viaja dentro de la dirección web, así que puede "
+            "quedar en sus registros. «Automático» lo usa si fallan los "
+            "otros; elige Gemini u OpenAI si no quieres enviarla ahí."
         )
         openai_hint.setObjectName("muted")
         openai_hint.setWordWrap(True)

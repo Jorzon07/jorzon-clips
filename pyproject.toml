@@ -1,0 +1,15 @@
+# Configuración de las herramientas de desarrollo (la app se arranca con
+# `python -m src.main`; no se instala como paquete).
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = [".venv", "data", "models"]
+
+[tool.ruff.lint]
+# Errores reales: nombres sin definir, imports sin usar, sintaxis…
+# Se pueden ir añadiendo más reglas (p. ej. "B", "SIM") poco a poco.
+select = ["F", "E9"]

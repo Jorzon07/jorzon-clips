@@ -15,6 +15,10 @@ import numpy as np
 
 SAMPLE_RATE = 16000
 
+# Segundos que cada trozo de un vídeo largo empieza antes de donde acabó
+# el anterior: así una frase cortada en el límite se vuelve a oír entera.
+CHUNK_OVERLAP = 10.0
+
 
 def load_audio(media_path, start=None, duration=None):
     """Extraer el audio a 16 kHz mono con FFmpeg.
@@ -131,12 +135,19 @@ class Transcriber:
         if offset and progress:
             progress(min(1.0, offset / duration))
 
+        # Hasta dónde llega lo ya transcrito: lo del solape que ya se
+        # tenía no se repite.
+        kept_until = segments[-1]["end"] if segments else 0.0
+
         while offset < duration:
             if should_stop and should_stop():
                 raise InterruptedError("Análisis cancelado.")
 
             length = min(chunk_seconds, duration - offset)
-            audio = load_audio(media_path, start=offset, duration=length)
+            start = max(0.0, offset - CHUNK_OVERLAP) if offset else 0.0
+            end = offset + length
+            last = end >= duration
+            audio = load_audio(media_path, start=start, duration=end - start)
 
             if audio.size:
                 with self._lock:
@@ -154,12 +165,21 @@ class Transcriber:
 
                 language = part["language"]
                 for segment in part["segments"]:
-                    segment["start"] += offset
-                    segment["end"] += offset
+                    segment["start"] += start
+                    segment["end"] += start
                     for word in segment["words"]:
-                        word["start"] += offset
-                        word["end"] += offset
+                        word["start"] += start
+                        word["end"] += start
+                    # Ya transcrito en el trozo anterior.
+                    if segment["start"] < kept_until - 0.05:
+                        continue
+                    # Puede estar cortado por el final del trozo, y el
+                    # siguiente lo oye entero: se deja para él.
+                    if not last and segment["start"] >= end - CHUNK_OVERLAP \
+                            and segment["end"] > end - 0.5:
+                        continue
                     segments.append(segment)
+                    kept_until = segment["end"]
 
             offset += length
             if checkpoint:

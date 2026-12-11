@@ -111,7 +111,8 @@ def test_transcribe_long_resumes_from_checkpoint(monkeypatch):
     )
     # Solo se transcriben los dos trozos que faltaban.
     assert whisper.calls == 3
-    assert [s["start"] for s in result["segments"]] == [1.0, 601.0, 1201.0]
+    # Cada trozo empieza 10 s antes (solape) para no cortar frases.
+    assert [s["start"] for s in result["segments"]] == [1.0, 591.0, 1191.0]
 
 
 def test_get_or_transcribe_keeps_partial(tmp_path):
@@ -226,3 +227,44 @@ def test_render_part_reuses_finished_parts(tmp_path, monkeypatch):
     assert name == "part000.mkv"
     assert renderer.encoders == ["libx264"]
     assert renderer._done == 10.0
+
+
+def test_transcribe_long_no_corta_frases_entre_trozos(monkeypatch):
+    """Una frase que cruza el límite de 10 minutos se transcribe entera
+    en el trozo siguiente y no se repite."""
+    from src.infrastructure.ai import transcriber as module
+
+    calls = []
+
+    def fake_audio(path, start=None, duration=None):
+        calls.append((start, duration))
+        return np.ones(10, np.float32)
+
+    def segment(start, end, text):
+        word = SimpleNamespace(word=" " + text, start=start, end=end)
+        return SimpleNamespace(start=start, end=end, text=text, words=[word])
+
+    class Whisper:
+        def transcribe(self, audio, **kwargs):
+            if len(calls) == 1:
+                # Primer trozo (0-600): la última frase queda cortada.
+                found = [segment(10, 20, "hola"), segment(585, 592, "frase larga"),
+                         segment(595, 600, "no pue")]
+            else:
+                # Segundo trozo (590-1000): el final de la frase anterior (ya
+                # transcrita) y la cortada, entera (595-603).
+                found = [segment(0, 2, "larga"), segment(5, 13, "no puede ser"),
+                         segment(100, 110, "fin")]
+            return iter(found), SimpleNamespace(language="es")
+
+    monkeypatch.setattr(module, "load_audio", fake_audio)
+    transcriber = module.Transcriber("small", "es")
+    transcriber._model = Whisper()
+    transcriber._device = "cpu"
+
+    result = transcriber.transcribe_long("directo.mkv", 1000)
+
+    assert calls == [(0.0, 600), (590.0, 410.0)]
+    texts = [(s["start"], s["text"]) for s in result["segments"]]
+    assert texts == [(10, "hola"), (585, "frase larga"), (595.0, "no puede ser"),
+                     (690.0, "fin")]

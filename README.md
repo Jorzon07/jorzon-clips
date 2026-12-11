@@ -94,7 +94,10 @@ src/
     home.py                      Inicio y lista «Antes del directo»
     live.py                      OBS en vivo, atajos y marcadores
     auto_clips.py                Clips automáticos, Gemini, directo completo y Shorts
-    editor.py                    Editor manual y línea de tiempo
+    editor.py                    Editor manual (página, reproductor, recorte)
+    editor_export.py             Exportar desde el editor
+    editor_music.py              Música de fondo en el editor
+    editor_timeline.py           Línea de tiempo y sus miniaturas
     library.py                   Grabaciones y «Mis clips»
     geometry.py                  Tamaño y posición de la ventana
     style.py, constants.py       Tema «Galería de Shorts» y constantes
@@ -122,6 +125,9 @@ Necesitan `pip install -r requirements-dev.txt`.
 ```
 python -m pytest tests              # todas (unos 30 s)
 python -m pytest tests -m "not ui"  # solo las rápidas
+python -m ruff check src tests       # errores en el código
 ```
+
+En GitHub se pasan solas (Ruff y todas las pruebas, en Windows) con cada push: ver `.github/workflows/pruebas.yml`.
 
 Las pruebas usan una carpeta de datos temporal y no tocan tus ajustes, tus clips ni tus claves.
