@@ -5,6 +5,7 @@ que crea JorzonClips.__init__.
 """
 
 from pathlib import Path
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QMessageBox,
 )
@@ -314,15 +315,16 @@ class LiveObsMixin:
         self.handled_obs_paths.add(key)
 
         if self.settings.vod_analysis_enabled:
-            # Preguntar antes de empezar nada. El análisis del directo
-            # completo importa la grabación solo; el vídeo de YouTube (o el
-            # borrado) se hace al terminar, para reutilizar la
-            # transcripción y no perder los Shorts.
-            if self.settings.youtube_auto:
-                self.youtube_decisions[key] = self.ask_youtube_for_stream(
-                    path, shorts_pending=True
-                )
+            # El análisis de Shorts empieza ya, sin esperar la respuesta.
+            # El análisis del directo completo importa la grabación solo;
+            # el vídeo de YouTube (o el borrado) se hace al terminar, para
+            # reutilizar la transcripción y no perder los Shorts.
             self.start_vod_analysis(path, started_at)
+            if self.settings.youtube_auto:
+                self.youtube_asking.add(key)
+                QTimer.singleShot(
+                    0, lambda: self.ask_youtube_after_stream(path)
+                )
             return
 
         if self.settings.youtube_auto:

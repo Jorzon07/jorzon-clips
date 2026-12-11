@@ -16,6 +16,12 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
+Para desarrollar y pasar las pruebas instala también pytest:
+
+```powershell
+pip install -r requirements-dev.txt
+```
+
 ## Arrancar
 
 Desde la carpeta del proyecto:
@@ -110,6 +116,8 @@ tests/                         Pruebas; tests/ui abre la app con un OBS falso
 ```
 
 ## Pruebas
+
+Necesitan `pip install -r requirements-dev.txt`.
 
 ```
 python -m pytest tests              # todas (unos 30 s)

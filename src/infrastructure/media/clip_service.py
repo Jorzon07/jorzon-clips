@@ -14,8 +14,9 @@ from src.infrastructure.media.background_music import (
     music_audio_filter,
     music_input_args,
 )
+from src.infrastructure.media.disk_space import check_space_for_render
 from src.infrastructure.media.encoder_settings import video_encoder_args
-from src.infrastructure.media.media_probe import probe_has_audio
+from src.infrastructure.media.media_probe import probe_duration, probe_has_audio
 from src.infrastructure.paths import DATA_DIR
 
 
@@ -178,6 +179,11 @@ class ClipService:
         duration = end_time - start_time
 
         destination.parent.mkdir(parents=True, exist_ok=True)
+        # Se escribe junto al destino y luego se renombra: una copia.
+        check_space_for_render(
+            source, probe_duration(source), duration,
+            destination.parent, destination, work_copies=1,
+        )
 
         layout = None
         if profile.mode == "vertical_camera":

@@ -1,32 +1,17 @@
+# Dependencias de la app (versiones probadas con Python 3.12 en Windows).
+# Para desarrollar y pasar las pruebas: pip install -r requirements-dev.txt
 
-# Interface
-PySide6
+# Interfaz
+PySide6==6.12.0
 
-# Video processing
-opencv-python
-imageio-ffmpeg
+# Vídeo (FFmpeg incluido en imageio-ffmpeg)
+opencv-python==5.0.0.93
+imageio-ffmpeg==0.8.1
+Pillow==13.0.0
+numpy==2.5.4
 
-# AI and transcription
-torch
-torchvision
-faster-whisper
-numpy
+# Transcripción local con Whisper (usa CTranslate2, no necesita PyTorch)
+faster-whisper==1.2.1
 
-# OBS integration
-obsws-python
-
-# Database and configuration
-SQLAlchemy
-pydantic
-pydantic-settings
-
-# File monitoring
-watchdog
-
-# Utilities
-python-dotenv
-Pillow
-
-# Testing
-pytest
-pytest-cov
+# Conexión con OBS (obs-websocket 5)
+obsws-python==1.8.1

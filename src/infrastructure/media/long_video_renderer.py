@@ -28,6 +28,7 @@ from src.infrastructure.media.background_music import (
     music_audio_filter,
     music_input_args,
 )
+from src.infrastructure.media.disk_space import check_space_for_render
 from src.infrastructure.media.encoder_settings import video_encoder_args
 from src.infrastructure.media.media_probe import (
     probe_duration,
@@ -205,6 +206,17 @@ class LongVideoRenderer:
 
         WORK_DIR.mkdir(parents=True, exist_ok=True)
         output.parent.mkdir(parents=True, exist_ok=True)
+
+        # Antes de codificar nada: que quepan las partes y el vídeo final.
+        done = 0
+        if work_dir is not None and Path(work_dir).is_dir():
+            done = sum(
+                f.stat().st_size for f in Path(work_dir).iterdir() if f.is_file()
+            )
+        check_space_for_render(
+            source, probe_duration(source), self._total,
+            work_dir or WORK_DIR, output, work_copies=2, done_bytes=done,
+        )
 
         if work_dir is not None:
             Path(work_dir).mkdir(parents=True, exist_ok=True)

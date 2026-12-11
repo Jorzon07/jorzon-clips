@@ -176,6 +176,25 @@ class YoutubeMixin:
         log.info("Directo %s: sin vídeo de YouTube, guardar grabación", name)
         return YT_ANSWER_KEEP
 
+    def ask_youtube_after_stream(self, path):
+        """Preguntar por el vídeo de YouTube mientras ya se analizan los
+        Shorts. Si el análisis terminó antes de la respuesta, se aplica
+        ahora lo que se haya elegido."""
+        key = self._normalize_path(path)
+        try:
+            decision = self.ask_youtube_for_stream(path, shorts_pending=True)
+        finally:
+            self.youtube_asking.discard(key)
+        self.youtube_decisions[key] = decision
+        result = self.youtube_vod_results.pop(key, None)
+        if result is None:
+            return
+        kind, created, complete = result
+        if kind == "finished":
+            self.finish_vod_with_decision(key, created, complete)
+        else:
+            self.finish_failed_vod_with_decision(key)
+
     def delete_stream_recording(self, path):
         """Borrar la grabación de un directo que no se quiere convertir."""
         key = self._normalize_path(path)

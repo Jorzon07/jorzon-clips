@@ -113,6 +113,10 @@ class JorzonClips(
         # Respuesta a «¿crear el vídeo de YouTube?» de cada directo
         # cuyo análisis de Shorts aún no ha terminado.
         self.youtube_decisions = {}
+        # Directos cuya pregunta sigue abierta, y el resultado del análisis
+        # de Shorts si terminó antes de que respondieras.
+        self.youtube_asking = set()
+        self.youtube_vod_results = {}
         self.taste_repository = TasteRepository()
         self.analysis_device = ""
         # Recorte a aplicar cuando el vídeo termine de cargar.

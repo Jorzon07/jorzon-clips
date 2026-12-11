@@ -590,8 +590,26 @@ class AutoClipsMixin:
         self._vod_job_ended()
         log.info("Directo analizado: %s, %d clips", Path(path).name, created)
 
-        deleted = ""
         complete = created == len(moments)
+        key = self._normalize_path(path)
+        if key in self.youtube_asking:
+            # Aún no has respondido si quieres el vídeo de YouTube: se
+            # decide qué hacer con la grabación cuando respondas.
+            self.youtube_vod_results[key] = ("finished", created, complete)
+            text = (
+                f"Directo analizado: {created} momento(s) elegidos por "
+                "Gemini. Falta responder si quieres el vídeo de YouTube."
+            )
+            self.auto_clips_page.set_vod_status(text)
+            self.show_obs_message(text, 12000)
+            self.refresh_auto_clips()
+            return
+        self.finish_vod_with_decision(path, created, complete)
+
+    def finish_vod_with_decision(self, path, created, complete):
+        """Tras analizar el directo: crear el vídeo de YouTube, borrar o
+        guardar la grabación según lo que se respondió."""
+        deleted = ""
         delete = self.settings.vod_delete_after and complete
         youtube = ""
         decision = self._youtube_decision(path)
@@ -635,11 +653,11 @@ class AutoClipsMixin:
     def on_vod_failed(self, path, error):
         self.vod_repository.set_status(path, VOD_ERROR, error=error)
         self._vod_job_ended()
-        # El vídeo de YouTube no depende de los Shorts: intentarlo igual
-        # si se pidió. Si se pidió borrar, no se borra: así se puede
-        # reintentar el análisis.
-        if self._youtube_decision(path) == YT_ANSWER_YES:
-            self.start_long_video(path, quiet=True)
+        key = self._normalize_path(path)
+        if key in self.youtube_asking:
+            self.youtube_vod_results[key] = ("failed", 0, False)
+        else:
+            self.finish_failed_vod_with_decision(path)
         text = (
             f"No se pudo analizar el directo {Path(path).name}: {error[:200]}. "
             "La grabación no se ha borrado; puedes reintentarlo desde "
@@ -647,6 +665,13 @@ class AutoClipsMixin:
         )
         self.auto_clips_page.set_vod_status(text)
         self.show_obs_message(text, 15000)
+
+    def finish_failed_vod_with_decision(self, path):
+        # El vídeo de YouTube no depende de los Shorts: intentarlo igual
+        # si se pidió. Si se pidió borrar, no se borra: así se puede
+        # reintentar el análisis.
+        if self._youtube_decision(path) == YT_ANSWER_YES:
+            self.start_long_video(path, quiet=True)
 
     def _youtube_decision(self, path):
         """Qué se respondió al terminar el directo sobre el vídeo de

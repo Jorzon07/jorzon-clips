@@ -1,0 +1,5 @@
+# Lo de la app más las herramientas para las pruebas.
+-r requirements.txt
+
+pytest==9.2.0
+pytest-cov==7.1.0
