@@ -280,3 +280,30 @@ def test_plan_long_video_asks_for_more_when_short(monkeypatch):
     spans = [(s["start"], s["end"]) for s in plan["sections"]]
     assert spans == [(100, 500), (1000, 2200)]
     assert "suman solo 5.0 minutos" in prompts[1] and "100-400 (A)" in prompts[1]
+
+
+def test_parse_long_video_fixes_lowercase_title_description_and_chapters():
+    raw = {
+        "title": "cazando al cíclope en Assassin's Creed Odyssey",
+        "description": "empezamos la aventura en Grecia. ¡no te lo pierdas!",
+        "tags": ["Assassins Creed"],
+        "thumbnail_text": "el cíclope",
+        "sections": [
+            {"start": 0, "end": 60, "score": 80, "chapter": "el encargo de Pénor"},
+            {"start": 100, "end": 160, "score": 70, "chapter": "Modo foto"},
+        ],
+    }
+    plan = parse_long_video(json.dumps(raw), duration=1000)
+    assert plan["title"] == "Cazando al cíclope en Assassin's Creed Odyssey"
+    assert plan["description"] == "Empezamos la aventura en Grecia. ¡No te lo pierdas!"
+    assert [s["chapter"] for s in plan["sections"]] == ["El encargo de Pénor", "Modo foto"]
+    assert plan["tags"] == ["assassins creed"]
+    assert plan["thumbnail_text"] == "EL CÍCLOPE"
+
+
+def test_sentence_case_only_touches_sentence_starts():
+    from src.infrastructure.ai.clip_judge import sentence_case
+
+    assert sentence_case("hola, ¡qué susto! ¿y ahora?") == "Hola, ¡qué susto! ¿Y ahora?"
+    assert sentence_case("Ya está Bien") == "Ya está Bien"
+    assert sentence_case("") == ""

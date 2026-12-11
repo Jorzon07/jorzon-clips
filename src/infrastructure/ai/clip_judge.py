@@ -7,6 +7,7 @@ Usa solo la biblioteca estándar (urllib), sin dependencias nuevas.
 """
 
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -285,6 +286,23 @@ class ClipJudgeError(Exception):
     pass
 
 
+# Inicio de frase: comienzo del texto o tras . ! ? (y espacios), saltando
+# los signos de apertura y comillas que pueda haber delante de la letra.
+_SENTENCE_START = re.compile(r'(^|[.!?…]\s+|\n\s*)([¡¿"«“(\s]*)(\w)')
+
+
+def sentence_case(text):
+    """Mayúscula al inicio de cada frase, sin tocar el resto.
+
+    La IA a veces escribe títulos, descripciones y capítulos todo en
+    minúsculas. Esto solo sube la primera letra de cada frase; los nombres
+    propios dependen del prompt.
+    """
+    return _SENTENCE_START.sub(
+        lambda m: m.group(1) + m.group(2) + m.group(3).upper(), text or ""
+    )
+
+
 def format_transcript(transcript, max_chars=12000):
     lines = []
     for segment in transcript.get("segments", []):
@@ -367,9 +385,16 @@ capítulo.
 
 Del vídeo completo:
 title: título para YouTube en español (máx. 70 caracteres), llamativo \
-pero fiel a lo que pasa, sin hashtags ni mayúsculas en todo.
+pero fiel a lo que pasa, sin hashtags.
 description: 2-4 frases en español para la descripción, con gancho, sin \
 hashtags ni capítulos.
+Ortografía del título, la descripción y los capítulos: como en español \
+normal, con mayúscula al empezar y después de cada punto, y en los \
+nombres propios (personas, lugares, juegos y personajes); el resto en \
+minúscula. Nada todo en minúsculas ni todo en mayúsculas, y sin poner \
+cada palabra en mayúscula como en inglés. Ejemplo de título: "Cazando al \
+cíclope en Assassin's Creed Odyssey"; de capítulo: "Conocemos a Barnabas \
+y su barco".
 tags: 5 a 12 etiquetas de YouTube en minúsculas (incluye el juego si se \
 sabe).
 thumbnail_text: 2 a 4 palabras en MAYÚSCULAS para la miniatura, que \
@@ -470,7 +495,9 @@ def clean_sections(raw_sections, duration, min_section=8.0):
             "start": start,
             "end": end,
             "score": score,
-            "chapter": " ".join(str(item.get("chapter") or "").split())[:40],
+            "chapter": sentence_case(
+                " ".join(str(item.get("chapter") or "").split())[:40]
+            ),
         })
 
     sections.sort(key=lambda s: s["start"])
@@ -503,8 +530,8 @@ def parse_long_video(text, duration, min_section=8.0):
         merged[0]["chapter"] = "Empieza el directo"
 
     return {
-        "title": " ".join(str(data.get("title") or "").split())[:100],
-        "description": str(data.get("description") or "").strip(),
+        "title": sentence_case(" ".join(str(data.get("title") or "").split())[:100]),
+        "description": sentence_case(str(data.get("description") or "").strip()),
         "tags": clean_tags(data.get("tags")),
         "thumbnail_text": " ".join(
             str(data.get("thumbnail_text") or "").split()
