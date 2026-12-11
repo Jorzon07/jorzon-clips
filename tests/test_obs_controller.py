@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+QtCore = pytest.importorskip("PySide6.QtCore")
 
 from src.application import obs_controller as module  # noqa: E402
 from src.application.obs_controller import (  # noqa: E402
@@ -82,6 +83,10 @@ def controller(app, monkeypatch):
         getattr(obs, name).connect(lambda *args, b=bucket: b.append(args))
     yield obs
     obs.shutdown()
+    # Borrar el objeto de Qt (y sus temporizadores) ahora y no al salir
+    # de Python: en Windows, destruirlos con la app ya cerrada la rompe.
+    obs.deleteLater()
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
 
 
 def _settings(**overrides):
