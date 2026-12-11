@@ -1,6 +1,7 @@
 
 from src.domain.models.marker import Marker
 from src.infrastructure.database.connection import get_connection
+from src.infrastructure.database.migrations import ensure_schema
 
 
 class MarkerRepository:
@@ -9,17 +10,7 @@ class MarkerRepository:
         self.initialize_database()
 
     def initialize_database(self):
-        with get_connection() as connection:
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS markers (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    offset_seconds REAL NOT NULL,
-                    recording_started_at REAL NOT NULL,
-                    recording_path TEXT,
-                    label TEXT NOT NULL DEFAULT '',
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                )
-            """)
+        ensure_schema()
 
     def create(self, marker: Marker) -> Marker:
         with get_connection() as connection:

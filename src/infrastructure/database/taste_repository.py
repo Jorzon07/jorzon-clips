@@ -1,22 +1,13 @@
 """Lo que le gusta al streamer: cada 👍 / 👎 que da a un clip."""
 
 from src.infrastructure.database.connection import get_connection
+from src.infrastructure.database.migrations import ensure_schema
 
 
 class TasteRepository:
 
     def __init__(self):
-        with get_connection() as connection:
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS taste_examples (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    liked INTEGER NOT NULL,
-                    title TEXT NOT NULL DEFAULT '',
-                    text TEXT NOT NULL DEFAULT '',
-                    ai_score REAL,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                )
-            """)
+        ensure_schema()
 
     def add(self, liked, title, text, ai_score=None):
         with get_connection() as connection:

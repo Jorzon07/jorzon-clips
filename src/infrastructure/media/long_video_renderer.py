@@ -392,17 +392,26 @@ class LongVideoRenderer:
         if self.should_stop and self.should_stop():
             raise InterruptedError("Cancelado.")
 
+        # Errores y progreso por la misma tubería: si FFmpeg escribe
+        # muchos errores (p. ej. una grabación dañada) mientras solo se lee
+        # el progreso, la otra tubería se llena y FFmpeg se queda parado.
         process = subprocess.Popen(
-            command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace", bufsize=1,
             creationflags=_NO_WINDOW,
         )
+        errors = []
         try:
             for line in process.stdout:
                 if self.should_stop and self.should_stop():
                     process.terminate()
                     raise InterruptedError("Cancelado.")
-                key, _, value = line.strip().partition("=")
+                key, sep, value = line.strip().partition("=")
+                if not sep or " " in key:
+                    if line.strip():
+                        errors.append(line.strip())
+                        del errors[:-40]
+                    continue
                 if key == "out_time_us" and self.progress and weight:
                     try:
                         elapsed = min(length, int(value) / 1_000_000)
@@ -411,12 +420,10 @@ class LongVideoRenderer:
                     self.progress(
                         min(0.99, (self._done + elapsed * weight) / self._total)
                     )
-            stderr = process.stderr.read()
             code = process.wait()
         finally:
             if process.poll() is None:
                 process.terminate()
                 process.wait()
             process.stdout.close()
-            process.stderr.close()
-        return code == 0, (stderr or "").strip()[-600:]
+        return code == 0, "\n".join(errors)[-600:]

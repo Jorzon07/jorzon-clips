@@ -1,6 +1,7 @@
 """Vídeos largos de YouTube creados (o pendientes) por directo."""
 
 from src.infrastructure.database.connection import get_connection
+from src.infrastructure.database.migrations import ensure_schema
 
 
 YT_PENDING = "pendiente"
@@ -14,19 +15,7 @@ YT_PAUSED = "pausado"
 class YoutubeRepository:
 
     def __init__(self):
-        with get_connection() as connection:
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS youtube_videos (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    recording_path TEXT NOT NULL UNIQUE,
-                    status TEXT NOT NULL,
-                    delete_after INTEGER NOT NULL DEFAULT 0,
-                    file TEXT NOT NULL DEFAULT '',
-                    title TEXT NOT NULL DEFAULT '',
-                    error TEXT NOT NULL DEFAULT '',
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                )
-            """)
+        ensure_schema()
 
     def add(self, recording_path, delete_after=False):
         with get_connection() as connection:

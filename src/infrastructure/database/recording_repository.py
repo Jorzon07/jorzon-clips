@@ -1,5 +1,6 @@
 
 from src.infrastructure.database.connection import get_connection
+from src.infrastructure.database.migrations import ensure_schema
 from src.domain.models.recording import Recording
 
 
@@ -9,22 +10,7 @@ class RecordingRepository:
         self.initialize_database()
 
     def initialize_database(self):
-        with get_connection() as connection:
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS recordings (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    path TEXT NOT NULL UNIQUE,
-                    duration REAL NOT NULL,
-                    width INTEGER NOT NULL,
-                    height INTEGER NOT NULL,
-                    fps REAL NOT NULL,
-                    codec TEXT NOT NULL,
-                    file_size INTEGER NOT NULL,
-                    thumbnail_path TEXT,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                )
-            """)
+        ensure_schema()
 
     def create(self, recording: Recording) -> Recording:
         with get_connection() as connection:

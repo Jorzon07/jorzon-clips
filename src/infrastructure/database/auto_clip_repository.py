@@ -5,6 +5,7 @@ from src.domain.models.auto_clip import (
     STATUS_PENDING,
 )
 from src.infrastructure.database.connection import get_connection
+from src.infrastructure.database.migrations import ensure_schema
 
 
 class AutoClipRepository:
@@ -13,38 +14,7 @@ class AutoClipRepository:
         self.initialize_database()
 
     def initialize_database(self):
-        with get_connection() as connection:
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS auto_clips (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    recording_path TEXT NOT NULL UNIQUE,
-                    trigger_start REAL NOT NULL,
-                    trigger_end REAL NOT NULL,
-                    audio_score REAL NOT NULL,
-                    input_name TEXT NOT NULL DEFAULT '',
-                    is_mic INTEGER NOT NULL DEFAULT 1,
-                    status TEXT NOT NULL,
-                    score REAL,
-                    transcript TEXT NOT NULL DEFAULT '',
-                    reasons TEXT NOT NULL DEFAULT '',
-                    suggested_start REAL,
-                    suggested_end REAL,
-                    error TEXT NOT NULL DEFAULT '',
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                )
-            """)
-
-            # Columnas añadidas después: crearlas en bases antiguas.
-            existing = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(auto_clips)")
-            }
-            for column in ("camera_rect", "words_json", "short_path", "title", "feedback", "description", "hashtags", "subtitles_json", "mood", "music_json"):
-                if column not in existing:
-                    connection.execute(
-                        f"ALTER TABLE auto_clips ADD COLUMN {column} "
-                        "TEXT NOT NULL DEFAULT ''"
-                    )
+        ensure_schema()
 
     def create(self, clip: AutoClip) -> AutoClip:
         with get_connection() as connection:

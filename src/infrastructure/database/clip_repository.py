@@ -1,5 +1,6 @@
 
 from src.infrastructure.database.connection import get_connection
+from src.infrastructure.database.migrations import ensure_schema
 from src.domain.models.clip import Clip
 
 
@@ -9,23 +10,7 @@ class ClipRepository:
         self.initialize_database()
 
     def initialize_database(self):
-
-        with get_connection() as connection:
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS clips (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    path TEXT NOT NULL UNIQUE,
-                    source_recording_path TEXT NOT NULL,
-                    duration REAL NOT NULL,
-                    width INTEGER NOT NULL,
-                    height INTEGER NOT NULL,
-                    fps REAL NOT NULL,
-                    file_size INTEGER NOT NULL,
-                    thumbnail_path TEXT,
-                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
-                )
-            """)
+        ensure_schema()
 
     def create(self, clip):
 

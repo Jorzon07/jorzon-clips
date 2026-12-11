@@ -307,3 +307,33 @@ def test_sentence_case_only_touches_sentence_starts():
     assert sentence_case("hola, ¡qué susto! ¿y ahora?") == "Hola, ¡qué susto! ¿Y ahora?"
     assert sentence_case("Ya está Bien") == "Ya está Bien"
     assert sentence_case("") == ""
+
+
+def test_ffmpeg_con_muchos_errores_no_se_queda_colgado(tmp_path):
+    """Si FFmpeg escribe muchos errores, no debe bloquearse la tubería."""
+    import sys
+    import threading
+
+    from src.infrastructure.media.long_video_renderer import LongVideoRenderer
+
+    script = (
+        "import sys\n"
+        "for i in range(20000):\n"
+        "    sys.stderr.write('Error while decoding stream #0:0: dato roto\\n')\n"
+        "sys.stdout.write('out_time_us=1000000\\nprogress=end\\n')\n"
+        "sys.exit(1)\n"
+    )
+    renderer = LongVideoRenderer(use_gpu=False)
+    result = []
+    worker = threading.Thread(
+        target=lambda: result.append(
+            renderer._run([sys.executable, "-c", script], tmp_path, 1.0)
+        ),
+        daemon=True,
+    )
+    worker.start()
+    worker.join(30)
+    assert result, "FFmpeg se quedó colgado"
+    ok, error = result[0]
+    assert not ok
+    assert "dato roto" in error

@@ -5,14 +5,13 @@ Transcribe cada clip con Whisper, lo puntúa y propone dónde cortarlo.
 La base de datos se actualiza en el hilo principal con las señales.
 """
 
-import queue
-import threading
 from dataclasses import asdict
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import Signal
 
 from pathlib import Path
 
+from src.application.job_worker import QueuedWorker
 from src.domain.services.clip_scoring import (
     ClipAnalysis,
     analyze_clip,
@@ -45,7 +44,10 @@ def _music_options(music, mood=""):
     )
 
 
-class ClipAnalysisWorker(QObject):
+class ClipAnalysisWorker(QueuedWorker):
+
+    thread_name = "clip-analysis"
+    job_key = "clip_id"
 
     started_clip = Signal(int)
     finished_clip = Signal(int, dict)
@@ -62,24 +64,6 @@ class ClipAnalysisWorker(QObject):
         self._transcriber = None
         self._transcriber_key = None
 
-        self._jobs = queue.Queue()
-        self._stopping = threading.Event()
-        self._pausing = threading.Event()
-        self._current = None
-
-        # Hilo de fondo (daemon): si cierras la app a mitad de una
-        # transcripción no hay que esperar a que termine; el clip
-        # se vuelve a analizar al abrirla.
-        self._thread = threading.Thread(
-            target=self.run, name="clip-analysis", daemon=True
-        )
-
-    def start(self):
-        self._thread.start()
-
-    def isInterruptionRequested(self):
-        return self._stopping.is_set()
-
     def enqueue(self, job):
         """job: dict con clip_id, path, duration, trigger_start,
         trigger_end, audio_score, is_mic, seconds_before,
@@ -91,39 +75,10 @@ class ClipAnalysisWorker(QObject):
         Opcional: "export" (dict con output, layout, camera_rect,
         subtitles, use_gpu, input_size, force) para crear el Short
         vertical cuando el clip se conserva (o siempre, con force)."""
-        self._jobs.put(job)
-
-    def stop(self):
-        self._stopping.set()
-        self._jobs.put(None)
-
-    def pending(self):
-        return self._jobs.qsize()
-
-    def pause(self):
-        """Pausar la cola: el clip actual se deja en el siguiente punto
-        seguro y los que esperaban salen de la cola. Devuelve sus ids."""
-        self._pausing.set()
-        dropped = []
-        while True:
-            try:
-                job = self._jobs.get_nowait()
-            except queue.Empty:
-                break
-            if job is None:
-                self._jobs.put(None)
-                break
-            dropped.append(job["clip_id"])
-        return dropped
-
-    def resume(self):
-        self._pausing.clear()
-
-    def is_paused(self):
-        return self._pausing.is_set()
+        super().enqueue(job)
 
     def current_clip(self):
-        return self._current
+        return self.current()
 
     def _paused_now(self, clip_id):
         if self._pausing.is_set() and not self.isInterruptionRequested():
@@ -131,7 +86,7 @@ class ClipAnalysisWorker(QObject):
             return True
         return False
 
-    def run(self):
+    def _run(self):
         while not self.isInterruptionRequested():
             job = self._jobs.get()
 

@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from src.application.recording_import_worker import RecordingImportWorker
 from src.presentation.widgets.job_progress import JobProgress
 from src.infrastructure.app_logging import get_logger
 
@@ -159,6 +160,10 @@ class LibraryMixin:
 
     def import_recording(self):
 
+        if self.import_worker is not None and self.import_worker.isRunning():
+            self.show_obs_message("Ya se están importando grabaciones…")
+            return
+
         files, _ = QFileDialog.getOpenFileNames(
             self,
             "Seleccionar grabaciones",
@@ -169,24 +174,31 @@ class LibraryMixin:
         if not files:
             return
 
-        imported = 0
-        errors = []
+        # En segundo plano: leer la información y sacar la miniatura de
+        # un vídeo largo tarda y congelaría la ventana.
+        worker = RecordingImportWorker(self.recording_service, files, self)
+        worker.progress.connect(self._on_import_progress)
+        worker.imported.connect(self._on_recording_imported)
+        worker.done.connect(self._on_import_done)
+        self.import_worker = worker
+        worker.start()
 
-        for file_path in files:
-            try:
-                recording = self.recording_service.import_recording(
-                    file_path
-                )
+    def _on_import_progress(self, number, total, name):
+        self.statusBar().showMessage(
+            f"Importando grabación {number} de {total}: {name}…"
+        )
 
-                self.recordings.insert(0, recording)
-                imported += 1
-
-            except Exception as error:
-                errors.append(
-                    f"{Path(file_path).name}: {error}"
-                )
-
+    def _on_recording_imported(self, recording):
+        self.recordings.insert(0, recording)
         self.refresh_recordings()
+
+    def _on_import_done(self, imported, errors):
+        self.statusBar().clearMessage()
+        worker = self.import_worker
+        self.import_worker = None
+        if worker is not None:
+            worker.wait()
+            worker.deleteLater()
 
         if errors:
             QMessageBox.warning(

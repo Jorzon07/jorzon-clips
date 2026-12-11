@@ -85,6 +85,7 @@ class JorzonClips(
 
         self.current_recording = None
         self.export_worker = None
+        self.import_worker = None
         self.pending_clip_source = None
 
         self.clips = self.clip_library_service.get_all_clips()
@@ -336,6 +337,12 @@ class JorzonClips(
             self.export_worker.blockSignals(True)
             self.export_worker.cancel()
             self.export_worker.wait()
+
+        # Terminar la grabación que se está importando y no seguir.
+        if self.import_worker is not None:
+            self.import_worker.blockSignals(True)
+            self.import_worker.requestInterruption()
+            self.import_worker.wait()
 
         self.save_window_geometry()
         self.hotkeys.shutdown()

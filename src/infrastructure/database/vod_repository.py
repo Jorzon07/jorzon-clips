@@ -1,6 +1,7 @@
 """Análisis pendientes de directos completos (sobreviven a cerrar la app)."""
 
 from src.infrastructure.database.connection import get_connection
+from src.infrastructure.database.migrations import ensure_schema
 
 
 VOD_PENDING = "pendiente"
@@ -14,18 +15,7 @@ VOD_PAUSED = "pausado"
 class VodRepository:
 
     def __init__(self):
-        with get_connection() as connection:
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS vod_analyses (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    recording_path TEXT NOT NULL UNIQUE,
-                    started_at REAL NOT NULL DEFAULT 0,
-                    status TEXT NOT NULL,
-                    moments INTEGER NOT NULL DEFAULT 0,
-                    error TEXT NOT NULL DEFAULT '',
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                )
-            """)
+        ensure_schema()
 
     def add(self, recording_path, started_at=0.0):
         with get_connection() as connection:
