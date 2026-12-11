@@ -78,6 +78,8 @@ class ClipService:
             errors="replace",
             bufsize=1,
             cwd=cwd,
+            # Sin ventana de consola al exportar (app sin consola).
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
 
         with self._lock:

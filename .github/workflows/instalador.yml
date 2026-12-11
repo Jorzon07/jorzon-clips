@@ -1,0 +1,62 @@
+name: Instalador
+
+# Construye JorzonClips.exe con PyInstaller y comprueba que arranca.
+# Se lanza al cambiar el empaquetado o las dependencias, al crear una
+# etiqueta v* (p. ej. v0.2.0) o a mano (Actions → Instalador → Run
+# workflow). El .zip queda en «Artifacts» de la ejecución.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+    branches: ["**"]
+    paths:
+      - JorzonClips.spec
+      - jorzon_clips.py
+      - requirements.txt
+      - src/smoke_test.py
+      - .github/workflows/instalador.yml
+
+jobs:
+  construir:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Instalar dependencias
+        run: python -m pip install -r requirements.txt pyinstaller==6.22.3
+
+      - name: Construir
+        run: pyinstaller JorzonClips.spec --noconfirm
+
+      - name: Comprobar que el .exe arranca
+        shell: bash
+        env:
+          JORZON_CLIPS_SMOKE_TEST: "1"
+          JORZON_CLIPS_SECRETS: "off"
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          export JORZON_CLIPS_DATA="$RUNNER_TEMP/jorzon-data"
+          set +e
+          ./dist/JorzonClips/JorzonClips.exe
+          code=$?
+          set -e
+          cat "$JORZON_CLIPS_DATA/logs/jorzon_clips.log" || true
+          echo "Código de salida: $code"
+          exit $code
+
+      - name: Comprimir
+        shell: pwsh
+        run: Compress-Archive -Path dist/JorzonClips -DestinationPath JorzonClips-windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JorzonClips-windows
+          path: JorzonClips-windows.zip
+          retention-days: 30

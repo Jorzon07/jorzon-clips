@@ -31,6 +31,26 @@ Desde la carpeta del proyecto:
 python -m src.main
 ```
 
+## Instalador (sin Python)
+
+GitHub construye `JorzonClips.exe` con PyInstaller y comprueba que arranca
+(`.github/workflows/instalador.yml`). Se lanza solo al cambiar el
+empaquetado o `requirements.txt`, al crear una etiqueta `v*` o a mano en
+**Actions → Instalador → Run workflow**. Descarga `JorzonClips-windows.zip`
+de «Artifacts», descomprímelo y abre `JorzonClips\JorzonClips.exe`.
+
+- Los datos van en la carpeta `data` junto al `.exe`. Para seguir usando
+  los de siempre, copia tu carpeta `data` allí o crea la variable de
+  entorno `JORZON_CLIPS_DATA` con la ruta (p. ej. `D:\jorzon-clips\data`).
+- El modelo de cara opcional va en `models\` junto al `.exe`.
+
+Para construirlo en tu PC:
+
+```powershell
+pip install -r requirements.txt pyinstaller
+pyinstaller JorzonClips.spec --noconfirm
+```
+
 ## Configurar OBS (una sola vez)
 
 1. **Servidor WebSocket:** en OBS, `Herramientas > Ajustes del servidor WebSocket`. Activa el servidor y anota el puerto (4455 por defecto) y la contraseña.

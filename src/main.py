@@ -374,8 +374,20 @@ class JorzonClips(
             return self._transcribers[key]
 
 
+def _quiet_missing_console():
+    """La app empaquetada no tiene consola: sys.stdout y sys.stderr son
+    None y librerías como tqdm (al descargar el modelo de Whisper)
+    fallarían al escribir en ellos."""
+    import os
+
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+
+
 def main():
 
+    _quiet_missing_console()
     setup_logging()
     log.info("Jorzon Clips iniciado")
 
@@ -389,6 +401,14 @@ def main():
 
     # El marco de Windows solo se conoce tras mostrar la ventana.
     QTimer.singleShot(0, window.ensure_on_screen)
+
+    import os
+
+    if os.environ.get("JORZON_CLIPS_SMOKE_TEST"):
+        # Comprobación del .exe en GitHub: abrir, revisar y salir.
+        from src.smoke_test import schedule_smoke_test
+
+        schedule_smoke_test(app, window)
 
     sys.exit(app.exec())
 

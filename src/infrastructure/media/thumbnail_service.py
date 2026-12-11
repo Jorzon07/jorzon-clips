@@ -32,7 +32,8 @@ class ThumbnailService:
             command,
             capture_output=True,
             text=True,
-            timeout=60
+            timeout=60,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
 
         if result.returncode != 0 or not output_path.exists():
@@ -41,7 +42,8 @@ class ThumbnailService:
                 command,
                 capture_output=True,
                 text=True,
-                timeout=60
+                timeout=60,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
 
         if result.returncode != 0 or not output_path.exists():

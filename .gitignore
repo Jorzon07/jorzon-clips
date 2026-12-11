@@ -19,6 +19,7 @@ models/*.onnx
 dist/
 build/
 *.spec
+!JorzonClips.spec
 
 .vscode/
 .idea/
