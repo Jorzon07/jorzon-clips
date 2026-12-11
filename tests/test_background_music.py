@@ -4,6 +4,7 @@ vídeos y canciones sintéticos (generados con FFmpeg, sin archivos)."""
 import random
 import re
 import subprocess
+from pathlib import Path
 
 import imageio_ffmpeg
 import pytest
@@ -233,7 +234,7 @@ def test_pick_track_uses_mood_subfolder(tmp_path):
 
     # Sin subcarpeta para ese ambiente (o sin ambiente): cualquiera.
     picked = {
-        pick_track(tmp_path, random.Random(seed), mood=mood).rsplit("/", 1)[-1]
+        Path(pick_track(tmp_path, random.Random(seed), mood=mood)).name
         for seed in range(30) for mood in ("tenso", "")
     }
     assert picked == {"himno.mp3", "risas.mp3", "lofi.ogg"}
